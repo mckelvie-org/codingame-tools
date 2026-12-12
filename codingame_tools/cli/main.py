@@ -3532,7 +3532,9 @@ class CgCli(CliBase):
                  "--local/--validator narrow it to one. With no ORDINAL, runs every test case; "
                  "give one or more ordinals, e.g. \"3 5 7\", matching the directory names under "
                  "tests/ with zero-padding optional. Exits non-zero if any test case fails. "
-                 "Captured stdout is printed only for failing tests, unless --show-stdout.")
+                 "Whatever the solution wrote to stderr is shown, pass or fail, unless "
+                 "--no-stderr. Captured stdout is printed only for failing tests, unless "
+                 "--show-stdout.")
     async def cmd_contribution__play(self, cmd: CliCommand[Self]) -> OptCmdFunc:
         async def handler() -> None:
             contribution_dir: Path | None = self.args.contribution_dir
@@ -3541,6 +3543,7 @@ class CgCli(CliBase):
             only_validator: bool = self.args.validator
             update_expected: bool = self.args.update_expected
             show_stdout: bool = self.args.show_stdout
+            show_stderr: bool = not self.args.no_stderr
             timeout: float = self.args.timeout
             build_timeout: float = self.args.build_timeout
             resolved_dir = resolve_contribution_dir(contribution_dir, settings=self.resolve_default_settings())
@@ -3601,9 +3604,11 @@ class CgCli(CliBase):
                         self.eprint(f"  crashed (returncode {result.returncode})")
                     elif not update_expected:
                         self.show_diff(result.expected_output, result.actual_output)
-                    if result.stderr:
-                        stderr_console.print("--- stderr ---", style="bold blue", markup=False)
-                        self.eprint(result.stderr)
+                if show_stderr and result.stderr:
+                    # Shown whether or not the test passed: stderr is where a solution puts its own
+                    # debug output, and that is most worth reading while the test still passes.
+                    stderr_console.print("--- stderr ---", style="bold blue", markup=False)
+                    self.eprint(result.stderr)
                 if show_stdout or update_expected:
                     _print_captured_output(result.actual_output)
                     if multi:
@@ -3629,6 +3634,11 @@ class CgCli(CliBase):
         p.add_argument("--show-stdout", default=False, action="store_true",
                        help="Print captured stdout even for a passing test. Always printed for a "
                             "failing test, or with --update-expected, regardless.")
+        p.add_argument("--no-stderr", default=False, action="store_true",
+                       help="Drop whatever the solution wrote to stderr. It is shown by default, "
+                            "pass or fail, because that is where a solution's own debug output "
+                            "goes. Useful for a chatty solution, or a batch where only pass/fail "
+                            "matters.")
         p.add_argument("--timeout", type=float, default=DEFAULT_RUN_TIMEOUT_SECONDS, metavar="SECONDS",
                        help=f"Per-test-case wall-clock timeout. Default {DEFAULT_RUN_TIMEOUT_SECONDS}.")
         p.add_argument("--build-timeout", type=float, default=DEFAULT_BUILD_TIMEOUT_SECONDS, metavar="SECONDS",
@@ -4344,13 +4354,15 @@ class CgCli(CliBase):
                  "it, so a pass here means a pass there. Supports Python3 and C++; C++ builds and "
                  "runs in a container, so no local toolchain is needed. With no TEST-INDEX, runs "
                  "every test case; give one or more 1-based indices to run only those. Exits "
-                 "non-zero if any test fails. Captured stdout is printed only for failing tests, "
+                 "non-zero if any test fails. Whatever the solution wrote to stderr is shown, pass "
+                 "or fail, unless --no-stderr. Captured stdout is printed only for failing tests, "
                  "unless --show-stdout.")
     async def cmd_puzzle__play(self, cmd: CliCommand[Self]) -> OptCmdFunc:
         async def handler() -> None:
             puzzle_dir: Path | None = self.args.puzzle_dir
             test_indices: list[int] = self.args.test_indices
             show_stdout: bool = self.args.show_stdout
+            show_stderr: bool = not self.args.no_stderr
             timeout: float = self.args.timeout
             build_timeout: float = self.args.build_timeout
             resolved_dir = resolve_puzzle_dir(puzzle_dir, settings=self.resolve_default_settings())
@@ -4387,13 +4399,16 @@ class CgCli(CliBase):
                     if result.timed_out:
                         self.eprint("  timed out")
                     self.show_diff(result.expected_output, result.actual_output)
-                    if result.stderr:
-                        stderr_console.print("--- stderr ---", style="bold blue", markup=False)
-                        self.eprint(result.stderr)
                 else:
                     passed_count += 1
                     if show_stdout:
                         _print_captured_output(result.actual_output)
+                if show_stderr and result.stderr:
+                    # Shown whether or not the test passed: stderr is where a solution puts its own
+                    # debug output, and that is most worth reading while the test still passes.
+                    # Printed after the diff/stdout so the verdict stays next to its test header.
+                    stderr_console.print("--- stderr ---", style="bold blue", markup=False)
+                    self.eprint(result.stderr)
             if len(test_cases) > 1:
                 stderr_console.print(f"{passed_count}/{len(test_cases)} passed", style="bold blue", markup=False)
             if any_failed:
@@ -4406,6 +4421,11 @@ class CgCli(CliBase):
         p.add_argument("--show-stdout", default=False, action="store_true",
                        help="Print captured stdout even for a passing test. Always shown for a "
                             "failing test (as part of its diff) regardless.")
+        p.add_argument("--no-stderr", default=False, action="store_true",
+                       help="Drop whatever the solution wrote to stderr. It is shown by default, "
+                            "pass or fail, because that is where a solution's own debug output "
+                            "goes. Useful for a chatty solution, or a batch where only pass/fail "
+                            "matters.")
         p.add_argument("--timeout", type=float, default=DEFAULT_RUN_TIMEOUT_SECONDS, metavar="SECONDS",
                        help=f"Per-test-case wall-clock timeout. Default {DEFAULT_RUN_TIMEOUT_SECONDS}.")
         p.add_argument("--build-timeout", type=float, default=DEFAULT_BUILD_TIMEOUT_SECONDS, metavar="SECONDS",
