@@ -15,10 +15,11 @@ the docs for the version you actually have installed.
 
 ## Highlights
 
-- **[Browser login](https://mckelvie-org.github.io/codingame-tools/dev/concepts/authentication/)** — CodinGame has no API tokens, so `cg login`
-  drives a real browser and captures the session. Works with any sign-in method, including
-  third-party identity providers. Credentials are stored per
-  [profile](https://mckelvie-org.github.io/codingame-tools/dev/concepts/profiles/); a headless `--manual` path exists for CI.
+- **[Browser login](https://mckelvie-org.github.io/codingame-tools/dev/concepts/authentication/)** — `cg login` drives a real browser and
+  captures the session cookies the website's own endpoints require. Works with any sign-in method,
+  including third-party identity providers. `cg login --device` additionally gets an OAuth token for
+  CodinGame's official REST API. Credentials are stored per
+  [profile](https://mckelvie-org.github.io/codingame-tools/dev/concepts/profiles/); headless `--manual` and `--no-browser` paths exist for CI.
 
 - **[Async client with structured API wrappers](https://mckelvie-org.github.io/codingame-tools/dev/client/)** — `CgClient` exposes 22
   service endpoints as typed methods, with dataclasses for every request and response, plus a helper
@@ -44,10 +45,12 @@ the docs for the version you actually have installed.
   configuration, breakpoints in your solution, and a test-case picker. Compiled languages build,
   run and debug inside Docker, so C++ works with no local toolchain at all.
 
-- **[The protocol, documented](https://mckelvie-org.github.io/codingame-tools/dev/client/services/)** — CodinGame publishes no API spec. Every
-  endpoint here was reverse-engineered, wrapped in dataclasses, and documented with what it actually
-  does — including the parts that contradict what the name suggests. Where behaviour was confirmed
-  by probing the live service, the docstring says so.
+- **[The protocol, documented](https://mckelvie-org.github.io/codingame-tools/dev/client/services/)** — CodinGame's official REST API covers bot
+  programming; the endpoints that drive puzzles and contributions are private and unspecified. Every
+  one of those here was reverse-engineered, wrapped in dataclasses, and documented with what it
+  actually does — including the parts that contradict what the name suggests. Where behaviour was
+  confirmed by probing the live service, the docstring says so. The official surface is supported
+  too, with a bearer token from `cg login --device`.
 
 - **Fully typed** — `mypy` clean across the package and its tests, `py.typed` shipped.
 

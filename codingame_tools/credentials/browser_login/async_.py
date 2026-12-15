@@ -4,22 +4,25 @@ Async browser-based login for CodinGame.
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import sys
-import time
-from pathlib import Path
 
-from private_files import get_private_files
-
-from ...client.common import BROWSER_LOGIN_SUBDIR, CLIENT_APP_NAME, DEFAULT_PROFILE_NAME, PROFILES_SUBDIR, logger
-from ..cg_credentials import CgCredentials, get_credentials_store, validate_profile_name
+from ...client.common import CLIENT_APP_NAME, DEFAULT_PROFILE_NAME, logger
+from ..cg_credentials import (
+    CgCredentials,
+    get_credentials_store,
+    store_cookie_session,
+    validate_profile_name,
+)
 from .common import (
+    BROWSER_USER_AGENT,
     CG_SESSION_GRACE_TIMEOUT_SECS,
     DEFAULT_TIMEOUT_SECS,
     POLL_INTERVAL_SECS,
     CgBrowserLoginError,
     ensure_playwright_chromium_installed,
+    prepare_browser_session_dir,
+    wait_for_authenticated_session,
 )
 
 __all__ = [
@@ -86,21 +89,14 @@ async def async_cg_browser_login(
     app_name = CLIENT_APP_NAME if app_name is None else app_name
     profile_name = DEFAULT_PROFILE_NAME if profile_name is None else profile_name
     validate_profile_name(profile_name)
-    browser_login_subdir = BROWSER_LOGIN_SUBDIR if browser_login_subdir is None else browser_login_subdir
     timeout = DEFAULT_TIMEOUT_SECS if timeout is None else timeout
 
-    pf = get_private_files(app_name=app_name)
-    browser_login_dir_subpath = Path(PROFILES_SUBDIR) / profile_name / browser_login_subdir
-    browser_login_dir = pf.get_private_dir(browser_login_dir_subpath)
-    if browser_login_dir.is_dir():
-        logger.debug(f"Found existing browser login directory: {browser_login_dir}")
-    else:
-        logger.debug(f"No existing browser login directory; login will be clean: {browser_login_dir}")
-
-    if clean:
-        logger.debug("Forcing clean browser login directory...")
-        pf.delete_private_dir(browser_login_dir_subpath)
-    user_data_dir = pf.create_private_dir(browser_login_dir_subpath)
+    user_data_dir = prepare_browser_session_dir(
+            app_name=app_name,
+            profile_name=profile_name,
+            browser_login_subdir=browser_login_subdir,
+            clean=clean,
+        )
     logger.debug("Opening browser for Codingame login...")
     try:
         async with async_playwright() as pw:
@@ -108,11 +104,7 @@ async def async_cg_browser_login(
                 user_data_dir,
                 headless=False,
                 args=["--disable-blink-features=AutomationControlled"],
-                user_agent=(
-                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) "
-                    "Chrome/131.0.0.0 Safari/537.36"
-                ),
+                user_agent=BROWSER_USER_AGENT,
             )
             await context.add_init_script(
                 "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
@@ -121,40 +113,37 @@ async def async_cg_browser_login(
             await page.goto("https://www.codingame.com/login")
             print("Please log in in the browser window. Waiting for credentials...", file=sys.stderr)
 
-            remember_me: str | None = None
-            cg_session: str | None = None
-            deadline = time.monotonic() + timeout
-            grace_deadline: float | None = None
-            while time.monotonic() < deadline:
-                if not context.pages:
-                    raise CgBrowserLoginError("Browser window was closed before CodingGame login completed.")
-                cookies = await context.cookies("https://www.codingame.com")
-                cookie_map = {n: v for c in cookies if (n := c.get("name")) and (v := c.get("value"))}
-                remember_me = cookie_map.get("rememberMe")
-                cg_session = cookie_map.get("cgSession")
-                if remember_me and grace_deadline is None:
-                    logger.debug("Found rememberMe cookie; starting grace period for cgSession cookie.")
-                    grace_deadline = time.monotonic() + CG_SESSION_GRACE_TIMEOUT_SECS
-                if grace_deadline is not None and time.monotonic() >= grace_deadline:
-                    raise CgBrowserLoginError("Timeout waiting for CodinGame login....")
-                if remember_me and cg_session:
-                    logger.debug("Found both rememberMe and cgSession cookies; exiting early.")
-                    break
-                await asyncio.sleep(POLL_INTERVAL_SECS)
+            # Success is "the session actually authenticates", established by a live request --
+            # NOT "both cookies exist"; see `wait_for_authenticated_session` for why that
+            # distinction is the whole bug it fixes.
+            cookie_map = await wait_for_authenticated_session(
+                    context, page,
+                    timeout=timeout,
+                    poll_interval=POLL_INTERVAL_SECS,
+                    session_grace=CG_SESSION_GRACE_TIMEOUT_SECS,
+                )
+            remember_me = cookie_map.get("rememberMe")
+            cg_session = cookie_map.get("cgSession")
+
             with contextlib.suppress(Exception):
                 await context.close()
-                
+
         if remember_me is None or cg_session is None:
-            raise CgBrowserLoginError("Timed out waiting for CodinGame login to complete.")
-        credentials = CgCredentials(
-            remember_me_cookie=remember_me,
-            cg_session_cookie=cg_session,
-        )
+            raise CgBrowserLoginError(
+                    "CodinGame login appeared to succeed but the session cookies were not both "
+                    "available."
+                )
         try:
-            profile_store = get_credentials_store(app_name=app_name)
-            profile_store.set_credentials(profile_name, credentials)
-            if save:
-                profile_store.commit()
+            # Read-modify-write: the profile's API token authenticates a different API surface and
+            # must survive a cookie login. Writing a freshly built `CgCredentials` here discarded
+            # it on every `cg login`, including the token the same run had just obtained.
+            credentials = store_cookie_session(
+                    remember_me,
+                    cg_session,
+                    profile_name=profile_name,
+                    store=get_credentials_store(app_name=app_name),
+                    save=save,
+                )
         except Exception as e:
             logger.warning(f"Failed to save credentials after browser login: {e}")
             raise CgBrowserLoginError("Failed to save credentials after browser login.") from e

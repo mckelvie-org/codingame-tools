@@ -18,21 +18,35 @@ and orchestrate a Chromium browser session. The user's normal browsers are not t
 
 from .async_ import async_cg_browser_login
 from .common import (
+    BROWSER_USER_AGENT,
     CG_SESSION_GRACE_TIMEOUT_SECS,
     DEFAULT_TIMEOUT_SECS,
+    MAX_PROBE_INTERVAL_SECS,
+    MIN_PROBE_INTERVAL_SECS,
     POLL_INTERVAL_SECS,
     CgBrowserLoginError,
+    CgLoginProbeResult,
     cg_browser_delete_session,
     ensure_playwright_chromium_installed,
+    prepare_browser_session_dir,
 )
+from .device import async_cg_device_login, default_device_prompt, default_device_ready_prompt
 from .sync import cg_browser_login
 
 __all__ = [
     "async_cg_browser_login",
+    "async_cg_device_login",
+    "default_device_prompt",
+    "default_device_ready_prompt",
+    "BROWSER_USER_AGENT",
+    "CgLoginProbeResult",
+    "prepare_browser_session_dir",
     "cg_browser_login",
     "CgBrowserLoginError",
     "DEFAULT_TIMEOUT_SECS",
     "CG_SESSION_GRACE_TIMEOUT_SECS",
+    "MAX_PROBE_INTERVAL_SECS",
+    "MIN_PROBE_INTERVAL_SECS",
     "POLL_INTERVAL_SECS",
     "cg_browser_delete_session",
     "ensure_playwright_chromium_installed",

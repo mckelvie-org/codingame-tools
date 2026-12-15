@@ -17,6 +17,9 @@ cg login
 cg whoami
 ```
 
+`cg login` gets both credentials: the session cookies that authenticate CodinGame's private
+endpoints, and — since nothing else can — a bearer token for its official REST API.
+
 See [authentication](../concepts/authentication.md) if the browser flow isn't an option, and
 [profiles](../concepts/profiles.md) if you want more than one identity or somewhere safe to
 experiment.
@@ -33,6 +36,7 @@ experiment.
 | [`cg api`](reference/api/index.md) | Thin wrappers over CodinGame's own service endpoints, one subcommand per method. |
 | [`cg api-helper`](reference/api-helper.md) | The same endpoints with retries and polling layered on. |
 | [`cg raw-api`](reference/raw-api.md) | Send a raw JSON request to any endpoint. |
+| [`cg api-token`](reference/top-level.md) | Inspect and clear the API tokens cached on this machine. |
 
 The `api` group is worth knowing about even if you never use it: it's how the protocol was mapped,
 and it's the fastest way to check what the server actually returns for something.

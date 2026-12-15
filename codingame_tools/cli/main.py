@@ -38,7 +38,13 @@ from ..client.common.protocol.test_session import (
     CgSubmitRequest,
 )
 from ..client.common.protocol.user import CgUserProperties
-from ..client.common.raw_client import CgAuthenticationError, CgDownloadFileResult, compute_content_hash
+from ..client.common.raw_client import (
+    CgAuthenticationError,
+    CgClientHttpError,
+    CgDownloadFileResult,
+    CgRawClient,
+    compute_content_hash,
+)
 from ..common.timestamps import parse_timestamp
 from ..common.typedefs import Self, override
 from ..config import (
@@ -73,12 +79,35 @@ from ..contribution_manager import (
     renormalize_test_case_dirs,
     resolve_contribution_dir,
 )
-from ..credentials.browser_login import async_cg_browser_login, cg_browser_delete_session
+from ..credentials.api_token import async_cg_accept_api_token
+from ..credentials.browser_login import (
+    async_cg_browser_login,
+    async_cg_device_login,
+    cg_browser_delete_session,
+)
 from ..credentials.cg_credentials import (
+    CgCachedTokenUse,
     CgCredentials,
+    CgTokenDisposition,
+    clear_api_token,
+    clear_cookie_session,
+    codingamer_id_from_remember_me,
+    decide_cached_token_use,
+    decide_token_disposition,
+    get_credentials_store,
     get_credentials_with_override,
     set_credentials,
+    store_api_token,
+    store_cookie_session,
     validate_profile_name,
+)
+from ..credentials.device_flow import DEFAULT_CLIENT_NAME
+from ..credentials.token_cache import (
+    CODINGAME_TOKENS_URL,
+    CgApiTokenCache,
+    CgCachedApiToken,
+    api_token_display_prefix,
+    get_api_token_cache,
 )
 from ..docs import (
     LocalDocsError,
@@ -870,11 +899,10 @@ class CgCli(CliBase):
             # manual login
             if remember_me is None or cg_session is None:
                 raise ValueError("Both --remember-me and --cg-session must be provided for manual login.")
-            credentials = CgCredentials(
-                remember_me_cookie=remember_me,
-                cg_session_cookie=cg_session,
-            )
-            set_credentials(credentials, profile_name=profile_name)
+            # Read-modify-write, for the same reason as the browser path: a manual cookie login
+            # must not discard the profile's API token.
+            credentials = store_cookie_session(
+                    remember_me, cg_session, profile_name=profile_name)
             self.logger.info("Manual login credentials set successfully.")
             return credentials
         else:
@@ -889,6 +917,416 @@ class CgCli(CliBase):
             self.eprint("Logged in successfully via browser. Credentials saved.")
             return credentials
 
+    async def probe_api_token_helper(self, token: str) -> tuple[bool | None, str | None]:
+        """Ask CodinGame about `token`: whether it works, and who it belongs to.
+
+           Uses a throwaway client rather than the cached one, so checking a token neither adopts
+           it nor disturbs the credentials already in play. The three-way validity answer matters:
+           a throttled or failing server must not be mistaken for a rejected token, or `cg login`
+           would throw away a good one and ask the user to make another.
+
+           The nickname comes free: the probe calls `GET /api/v1/me`, whose entire body is the
+           nickname. It is the *only* identity `/api/v1/` exposes--there is no numeric ID anywhere
+           in that API--so it is also the only thing a token can be cross-checked against. None
+           means the nickname is unknown, which is not the same as absent: a token valid but short
+           of the scope for `/me` answers 403, which proves the token works and says nothing about
+           whose it is.
+        """
+        async with CgRawClient(profile_name=None) as client:
+            client.set_api_token(token)
+            try:
+                me = await client.validate_api_token()
+            except CgAuthenticationError:
+                return False, None
+            except CgClientHttpError as e:
+                self.logger.debug(f"API token check was inconclusive: {e}")
+                return None, None
+        nickname = me.get("nickname")
+        return True, nickname if isinstance(nickname, str) else None
+
+    async def verify_api_token_helper(self, token: str) -> bool | None:
+        """Ask CodinGame whether `token` works: True, False, or None for "could not tell".
+
+           The validity half of `probe_api_token_helper`, in the shape the paste flow's `verify`
+           callback expects."""
+        valid, _nickname = await self.probe_api_token_helper(token)
+        return valid
+
+    async def cookie_session_nickname_helper(self, profile_name: str | None) -> str | None:
+        """The nickname of the codingamer a profile's *cookie* session belongs to, or None.
+
+           The counterpart to the nickname `probe_api_token_helper` reports, and the only way to
+           tell whether a token and a cookie session speak for the same account--the two API
+           surfaces share no other identifier. Costs a `/services/` round trip, so it is used only
+           where a token's provenance is genuinely unknown (one supplied on the command line or
+           pasted); a token this client minted or cached is tied to an account by construction.
+
+           Returns None when there is no cookie session, when the `rememberMe` cookie carries no
+           codingamer ID, or when the lookup fails--none of which is evidence of a mismatch.
+        """
+        credentials = get_credentials_with_override(profile_name=profile_name)
+        codingamer_id = codingamer_id_from_remember_me(credentials.remember_me_cookie)
+        if codingamer_id is None:
+            return None
+        try:
+            # `get_client` resolves the profile from `--profile` itself, which is the same profile
+            # this is called about; it takes no override.
+            client = await self.get_client()
+            info = await client.services.codingamer.find_codingamer_public_informations(codingamer_id)
+        except Exception as e:  # noqa: BLE001 - a failed cross-check is not a failed login
+            self.logger.debug(f"Could not read the cookie session's nickname: {e}")
+            return None
+        return info.pseudo
+
+    def api_token_cache_helper(self) -> CgApiTokenCache:
+        """The per-machine API token cache. Overridden in tests to avoid touching the real one."""
+        return get_api_token_cache()
+
+    def report_displaced_token(
+                self,
+                token: str,
+                *,
+                reason: str,
+                client_name: str | None = None,
+            ) -> None:
+        """Tell the user about a token this client has stopped using but cannot revoke.
+
+           CodinGame has no revocation API, so a token dropped locally stays live in the user's
+           account until they revoke it by hand. Saying so, with enough of the token to find the
+           right row on the settings page, is the difference between a stale credential the user
+           can clean up and one they never learn about.
+
+           `client_name`, when known, is the agent name the settings page labels the row with--the
+           thing the user actually reads there, the prefix being what disambiguates two rows with
+           the same name."""
+        named = f", listed as {client_name!r}" if client_name else ""
+        self.eprint(
+                f"{reason} It is STILL ACTIVE in your CodinGame account--this client cannot revoke "
+                f"it. To revoke it, visit {CODINGAME_TOKENS_URL} and look for the token beginning "
+                f"{api_token_display_prefix(token)}{named}"
+            )
+
+    async def adopt_explicit_api_token_helper(
+                self,
+                token: str,
+                *,
+                profile_name: str,
+                prompt: bool = False,
+            ) -> CgCredentials:
+        """Verify and store a token the user supplied, then check whose account it speaks for.
+
+           Supplied means `--api-token`, `--paste-token` or the environment: a token whose
+           provenance this client knows nothing about. That is exactly the case the identity
+           cross-check exists for. A token this client minted or took from the cache is tied to an
+           account by construction--the device authorization was approved in the profile's own
+           browser session--so those paths skip the check and the round trip it costs.
+
+           A mismatch is reported, not refused. The two credentials authenticate different API
+           surfaces and a profile is allowed to hold one account's cookies and another's token;
+           it is almost always a mistake, but it is the user's to make and only they can say which
+           of the two is the one they meant.
+        """
+        credentials = await async_cg_accept_api_token(
+                profile_name=profile_name,
+                token=None if prompt else token,
+                verify=self.verify_api_token_helper,
+            )
+        if not credentials.has_api_token:
+            return credentials
+        assert credentials.api_token is not None
+        stored_token = credentials.api_token
+        _valid, token_nickname = await self.probe_api_token_helper(stored_token)
+        cookie_nickname = await self.cookie_session_nickname_helper(profile_name)
+        if token_nickname is not None and cookie_nickname is not None and token_nickname != cookie_nickname:
+            self.eprint(
+                    f"Warning: this API token belongs to {token_nickname!r}, but this profile's "
+                    f"session cookies belong to {cookie_nickname!r}. The token was saved anyway--"
+                    "the two authenticate different CodinGame API surfaces and only you can say "
+                    "which account you meant. Run `cg logout --api-token-only` to drop it."
+                )
+        self.eprint("API token saved.")
+        # Cached under the *cookie* session's ID, which is the invariant identity; the token side
+        # has no numeric ID to key on. Skipped on a mismatch: caching a token under an ID it does
+        # not belong to would hand it to every profile signed in as that codingamer.
+        codingamer_id = codingamer_id_from_remember_me(credentials.remember_me_cookie)
+        if codingamer_id is not None and (
+                    token_nickname is None or cookie_nickname is None or token_nickname == cookie_nickname
+                ):
+            _ = self.api_token_cache_helper().store(
+                    codingamer_id,
+                    stored_token,
+                    nickname=token_nickname or cookie_nickname,
+                    scopes=credentials.api_token_scopes,
+                    expires_at=credentials.api_token_expires_at,
+                )
+        return credentials
+
+    async def reuse_cached_api_token_helper(
+                self,
+                *,
+                profile_name: str,
+                codingamer_id: int | None,
+                rejected_token: str | None,
+            ) -> CgCredentials | None:
+        """Try to satisfy a profile's need for a token from the cache. None if it can't.
+
+           This is the whole point of the cache. CodinGame hands a token over exactly once and
+           offers no way to revoke one programmatically, so every token this client creates and
+           then forgets stays live in the user's account until they delete it by hand. Reusing the
+           token already held for this codingamer--across profiles, and across any number of
+           logout/login cycles--is what keeps that from accumulating.
+
+           Returns the profile's credentials once the cached token is stored, or None when there
+           is nothing usable to adopt and a new token has to be created.
+        """
+        if codingamer_id is None:
+            # No cookie session, so no invariant identity to look up by. `/api/v1/` exposes no
+            # numeric ID, so there is genuinely nothing to key on here.
+            return None
+        cache = self.api_token_cache_helper()
+        entry = cache.lookup(codingamer_id)
+        valid: bool | None = None
+        nickname: str | None = None
+        same_as_rejected = entry is not None and entry.api_token == rejected_token
+        if entry is not None and not same_as_rejected:
+            valid, nickname = await self.probe_api_token_helper(entry.api_token)
+        use = decide_cached_token_use(
+                has_entry=entry is not None, valid=valid, same_as_rejected=same_as_rejected)
+        if use is CgCachedTokenUse.MINT:
+            return None
+        assert entry is not None
+        if use is CgCachedTokenUse.DISCARD:
+            _ = cache.discard(codingamer_id)
+            if same_as_rejected:
+                self.report_displaced_token(
+                        entry.api_token,
+                        reason="The cached API token for this account is the one CodinGame just "
+                               "rejected, so it has been dropped from the cache.",
+                        client_name=entry.client_name,
+                    )
+            else:
+                self.report_displaced_token(
+                        entry.api_token,
+                        client_name=entry.client_name,
+                        reason="The cached API token for this account is no longer valid, so it "
+                               "has been dropped from the cache.",
+                    )
+            return None
+        # ADOPT. An unverifiable token is adopted rather than replaced, for the same reason
+        # `decide_token_disposition` keeps one: a server that could not confirm this token is in no
+        # state to issue a replacement either, and minting on a failed check is how dead tokens
+        # accumulate.
+        credentials = store_api_token(
+                entry.api_token,
+                scopes=entry.scopes,
+                expires_at=entry.expires_at,
+                profile_name=profile_name,
+            )
+        if nickname is not None:
+            # A nickname that no longer matches means a rename, not a mismatch: the key is the
+            # invariant codingamer ID, and an entry is only ever written for the account whose own
+            # browser session approved it. So the label is refreshed, never acted on.
+            _ = cache.set_nickname(codingamer_id, nickname)
+        whose = f" for {nickname!r}" if nickname is not None else ""
+        confirmed = "" if valid else " (CodinGame could not confirm it just now, but it is kept rather than replaced)"
+        self.eprint(
+                f"Reused the API token already held{whose} on this machine{confirmed}. "
+                "No new token was created."
+            )
+        return credentials
+
+    async def api_token_login_helper(
+                self,
+                *,
+                profile_name: str | None = None,
+                api_token: str | None = None,
+                scopes: list[str] | None = None,
+                client_name: str = DEFAULT_CLIENT_NAME,
+                timeout: float | None = None,
+                clean: bool = False,
+                force: bool = False,
+                open_browser: bool = True,
+                accept_pasted: bool = False,
+                allow_prompt: bool = True,
+                use_cache: bool = True,
+            ) -> CgCredentials:
+        """Ensure a profile has a working `/api/v1/` bearer token, obtaining one if it does not.
+
+           Separate from `login_helper`, which gets the session cookies: the two authenticate
+           different CodinGame API surfaces, are obtained by different flows, and fail on unrelated
+           schedules--a token does not expire until it is revoked, while a cookie session goes stale
+           on its own. Getting, checking or discarding one never touches the other. A profile
+           normally wants both.
+
+           A stored token is verified against the server before being accepted, so "already has a
+           token" cannot mean "has a token the server rejects"--which is the state that produced
+           confusing failures later, far from the login that caused them. A token found to be
+           invalid is discarded and replaced; one that could not be checked is kept.
+
+           Where a new token would otherwise be created, the per-machine cache is consulted first
+           (see `codingame_tools.credentials.token_cache`). Creating one is not free: CodinGame has
+           no revocation API, so every token created and then forgotten stays live in the user's
+           account until they revoke it by hand.
+
+        Args:
+            profile_name: Profile to store the token under. If None, the resolved default profile.
+            api_token:    A token supplied directly, skipping any interactive flow. For a token
+                          created elsewhere (e.g. on another machine).
+            scopes:       Scopes to request, for the device flow. If None, the server's default
+                          (every scope), which is what `cg` always asks for -- there is no CLI flag
+                          for this. CodinGame validates the scope names but it is unverified
+                          whether it *enforces* them, so a narrower token is not a safety boundary;
+                          and since tokens are cached and reused per account, a narrow one would
+                          surface later as a puzzling 403 on an unrelated command. A library caller
+                          who wants that trade-off can still make it here.
+            client_name:  Name shown to the user on the device-flow approval page.
+            timeout:      Maximum seconds to wait for device-flow approval. If None, the device
+                          code's own 15-minute lifetime bounds the wait.
+            clean:        If True, wipe the profile's browser session first, forcing a fresh
+                          sign-in rather than reusing the stored one.
+            force:        If True, create a brand new token, even if the profile already has a
+                          working one and even if one is cached for this account. The displaced
+                          token is named so the user can revoke it.
+            open_browser: If False, don't open a browser--print what the user needs and wait.
+            accept_pasted: If True, prompt for a token the user already has instead of creating
+                          one. CodinGame has no way to create a token except by approving a device
+                          authorization, so this is only for a token obtained elsewhere.
+            allow_prompt: If False, don't start a flow that needs a human. Set when `cg login` is
+                          obtaining a token incidentally and stdin is not a terminal, so a script
+                          does not block on an approval or a paste that can never arrive.
+            use_cache:    If False, ignore the token cache--neither read from it nor write to it.
+        """
+        if profile_name is None:
+            # Same resolution as login_helper/get_client--see resolve_default_settings().
+            profile_name = self.resolve_default_settings().default_profile
+
+        if api_token is not None:
+            return await self.adopt_explicit_api_token_helper(api_token, profile_name=profile_name)
+
+        existing = get_credentials_with_override(profile_name=profile_name)
+        codingamer_id = codingamer_id_from_remember_me(existing.remember_me_cookie)
+        valid: bool | None = None
+        nickname: str | None = None
+        if existing.has_api_token and not force:
+            assert existing.api_token is not None
+            valid, nickname = await self.probe_api_token_helper(existing.api_token)
+        disposition = decide_token_disposition(
+                has_token=existing.has_api_token, valid=valid, force=force)
+        if disposition is CgTokenDisposition.KEEP:
+            if valid is None:
+                self.eprint(
+                        "This profile has an API token, but it could not be checked with "
+                        "CodinGame just now. Keeping it."
+                    )
+            else:
+                self.eprint("An API token already exists for this profile and is valid.")
+            if use_cache and valid and codingamer_id is not None and existing.api_token is not None:
+                # Record a working token the cache has never seen. Without this, a profile set up
+                # before the cache existed--or by a route that bypasses it--would survive its first
+                # `cg logout` with nothing cached, and the next login would create a second token
+                # for an account that already had a perfectly good one. Only filled in when the
+                # cache holds nothing for this account: if it holds a *different* token, both work
+                # and overwriting would lose track of one the user may want to revoke.
+                cache = self.api_token_cache_helper()
+                if cache.lookup(codingamer_id) is None:
+                    _ = cache.store(
+                            codingamer_id,
+                            existing.api_token,
+                            nickname=nickname,
+                            scopes=existing.api_token_scopes,
+                            expires_at=existing.api_token_expires_at,
+                        )
+            return existing
+        rejected_token: str | None = None
+        if disposition is CgTokenDisposition.REPLACE:
+            assert existing.api_token is not None
+            rejected_token = existing.api_token
+            if valid is False:
+                self.eprint("This profile's stored API token is no longer valid; replacing it.")
+            else:
+                # Forced. The old token keeps working until the user revokes it, so say which one
+                # it was--this is the only chance they get to find it on the settings page.
+                self.report_displaced_token(
+                        rejected_token,
+                        reason="Creating a new API token, as requested, and discarding the one "
+                               "this profile held.",
+                    )
+            _ = clear_api_token(profile_name=profile_name)
+
+        if use_cache and force:
+            # A forced mint supersedes any token cached for this account, or the next login would
+            # adopt the very token the user asked to move off. Dropped whether or not this profile
+            # was the one holding it: another profile may have cached it.
+            if codingamer_id is not None:
+                displaced = self.api_token_cache_helper().discard(codingamer_id)
+                if displaced is not None and displaced.api_token != rejected_token:
+                    self.report_displaced_token(
+                            displaced.api_token,
+                            reason="Dropped the API token cached for this account, as requested.",
+                            client_name=displaced.client_name,
+                        )
+        elif use_cache:
+            reused = await self.reuse_cached_api_token_helper(
+                    profile_name=profile_name,
+                    codingamer_id=codingamer_id,
+                    rejected_token=rejected_token,
+                )
+            if reused is not None:
+                return reused
+
+        if not allow_prompt:
+            # Both ways of getting a token need a person: one to approve the authorization in a
+            # browser, the other to paste. Say so rather than opening a window nobody will see or
+            # blocking on input that will never arrive.
+            self.eprint(
+                    "This profile has no valid API token, and nothing here can ask for one "
+                    "(stdin is not a terminal). The /api/v1/ endpoints will be unavailable. Run "
+                    "`cg login --device` from a terminal to create one."
+                )
+            return existing
+
+        if accept_pasted:
+            return await self.adopt_explicit_api_token_helper(
+                    "", profile_name=profile_name, prompt=True)
+
+        credentials = await async_cg_device_login(
+                profile_name=profile_name,
+                client_name=client_name,
+                scopes=scopes,
+                timeout=timeout,
+                clean=clean,
+                open_browser=open_browser,
+                save=True,
+            )
+        # The token itself is never printed--not here, not in `whoami`, not in logs.
+        granted = " ".join(credentials.api_token_scopes) if credentials.api_token_scopes else "<server default>"
+        self.eprint(f"API token saved for profile {profile_name!r} (scopes: {granted}).")
+        if use_cache and credentials.api_token is not None:
+            # Cached under the ID the cookie session carries. The approval happened in this
+            # profile's own browser, so the account that approved it is that session's account--
+            # which is what makes a later lookup by ID safe without any server-side check.
+            cache_id = codingamer_id if codingamer_id is not None else codingamer_id_from_remember_me(
+                    credentials.remember_me_cookie)
+            if cache_id is not None:
+                _valid, nickname = await self.probe_api_token_helper(credentials.api_token)
+                _ = self.api_token_cache_helper().store(
+                        cache_id,
+                        credentials.api_token,
+                        nickname=nickname,
+                        # The agent name this client asked for, which is what the approval page
+                        # showed and what the settings page labels the row with. Recorded here
+                        # because nothing on the server side will ever report it back.
+                        client_name=client_name,
+                        scopes=credentials.api_token_scopes,
+                        expires_at=credentials.api_token_expires_at,
+                    )
+            else:
+                self.logger.debug(
+                        "No codingamer ID available, so the new API token was not cached; a later "
+                        "login for this account will have to create another."
+                    )
+        return credentials
+
     @cli_command("Log in and save the credentials. By default, opens a browser window for the user to log in interactively.")
     async def cmd_login(self, cmd: CliCommand[Self]) -> OptCmdFunc:
         async def handler() -> None:
@@ -900,7 +1338,30 @@ class CgCli(CliBase):
             no_validate: bool = self.args.no_validate
             remember_me: str | None = self.args.remember_me
             cg_session: str | None = self.args.cg_session
-            
+            device: bool = self.args.device
+            api_token: str | None = self.args.api_token
+            no_browser: bool = self.args.no_browser
+            paste_token: bool = self.args.paste_token
+            no_api_token: bool = self.args.no_api_token
+            new_api_token: bool = self.args.new_api_token
+
+            if device or paste_token or new_api_token or api_token is not None:
+                _ = await self.api_token_login_helper(
+                        profile_name=profile_name,
+                        api_token=api_token,
+                        timeout=timeout,
+                        clean=clean,
+                        # --force redoes the *cookie* login; creating a token is a separate, more
+                        # expensive act (CodinGame cannot revoke one, so a superseded token is the
+                        # user's to clean up by hand) and needs asking for by name.
+                        force=new_api_token,
+                        open_browser=not no_browser,
+                        accept_pasted=paste_token,
+                    )
+                # Nothing to validate against: validation below exercises the cookie session,
+                # which obtaining a token neither obtains nor needs.
+                return
+
             _ = await self.login_helper(
                     manual=manual,
                     timeout=timeout,
@@ -910,10 +1371,21 @@ class CgCli(CliBase):
                     remember_me=remember_me,
                     cg_session=cg_session,
                 )
-            
+
             if not no_validate:
                 # level 4: validated login required--confirm the just-saved credentials actually work
                 await self.get_client(require_credentials=True, validate=True)
+
+            if not no_api_token:
+                # The cookies are only half of it: `/api/v1/` needs a bearer token, which the
+                # cookie session cannot stand in for. A valid stored token short-circuits this, so
+                # the user only ever has to approve one when there is nothing usable.
+                _ = await self.api_token_login_helper(
+                        profile_name=profile_name,
+                        open_browser=not no_browser,
+                        force=new_api_token,
+                        allow_prompt=sys.stdin.isatty(),
+                    )
             
             # For debugging, might log credentials here, but omitting here to keep creds out of logs.
             # profile_name here is self.args.profile, possibly still None (login_helper resolves
@@ -954,6 +1426,52 @@ class CgCli(CliBase):
                 "--timeout", "-t", type=float, default=300.0, metavar="SECONDS",
                 help="Maximum seconds to wait for browser login completion (default: 300).",
             )
+        p.add_argument(
+                "--device", "-d", default=False, action="store_true",
+                help="Get an API bearer token for the official REST API (/api/v1/) only, leaving "
+                     "the session cookies alone. Opens the profile's browser on CodinGame's "
+                     "approval page, where you choose the token's lifetime; check that the code "
+                     "shown matches the one printed here, then click Accept. This is the only way "
+                     "to create a token -- CodinGame's token settings page lists and revokes them "
+                     "but cannot create one. Plain `cg login` does this too when the profile has "
+                     "no valid token, reusing the token already held for the account if there is "
+                     "one.",
+            )
+        p.add_argument(
+                "--api-token", default=None, metavar="TOKEN",
+                help="Save this API bearer token for the profile, for one created elsewhere. It "
+                     "is verified with CodinGame before being saved, and the session cookies are "
+                     "left alone. Note that a token passed on the command line is visible to "
+                     "other processes and lands in your shell history.",
+            )
+        p.add_argument(
+                "--paste-token", default=False, action="store_true",
+                help="Prompt for an API token you already have, without echoing it. For a token "
+                     "created on another machine; it does not create one. Preferable to "
+                     "--api-token, which leaves the token in your shell history.",
+            )
+        p.add_argument(
+                "--new-api-token", default=False, action="store_true",
+                help="Create a brand new API token even if this profile already has a working one, "
+                     "and even if one is cached for this account. Normally neither happens: a "
+                     "working token is kept, and otherwise the token already held for this account "
+                     "on this machine is reused. Use this to rotate a token you think is "
+                     "compromised. The displaced token keeps working until you revoke it at "
+                     f"{CODINGAME_TOKENS_URL} -- this client cannot revoke anything -- so its "
+                     "prefix is printed for you to find it by.",
+            )
+        p.add_argument(
+                "--no-api-token", default=False, action="store_true",
+                help="Log in for session cookies only, and don't get an API token even if the "
+                     "profile has none. The /api/v1/ endpoints will be unavailable until one is "
+                     "obtained with --device, --paste-token or --api-token.",
+            )
+        p.add_argument(
+                "--no-browser", default=False, action="store_true",
+                help="Don't open a browser for the API token approval--print the approval URL "
+                     "and code, and poll. For headless or remote sessions where you'll open the "
+                     "link yourself.",
+            )
         return handler
     
     async def logout_helper(
@@ -961,9 +1479,12 @@ class CgCli(CliBase):
                 *,
                 profile_name: str | None = None,
                 keep_browser_session: bool = False,
+                clear_cookies: bool = True,
+                clear_token: bool = True,
+                purge_cached_token: bool = False,
             ) -> None:
         """Performs the logout process, clearing the credentials and optionally the browser session state.
-        
+
         Args:
             profile_name:       The name of the profile to use for storing credentials and browser session state.
                                 Allows for multiple independent session profiles; e.g., if multiple CodinGame
@@ -972,26 +1493,99 @@ class CgCli(CliBase):
                                   If the browser session is logged in, it will remain logged in and will auto-login
                                   without user authentication at the next profile login. By default, the browser
                                   session is deleted on logout, which will require a full login flow in the browser.
+            clear_cookies:      If True, discard the profile's session cookies.
+            clear_token:        If True, discard the profile's `/api/v1/` API token.
+            purge_cached_token: If True, also remove the token from this machine's token cache, so
+                                a later login cannot reuse it.
+
+        The two credentials are discarded independently, because they fail independently: a cookie
+        session goes stale on its own, while a token stays good until revoked. Losing one is no
+        reason to throw the other away and make the user redo that login too. The browser session
+        belongs to the cookie side, so it is left alone when only the token is being cleared.
+
+        Discarding the token from the profile is what "logged out" means for the `/api/v1/` side:
+        nothing uses it, and the profile can be pointed at another account. The token itself stays
+        in the machine's cache unless `purge_cached_token` says otherwise, so logging back in to the
+        same account reuses it instead of creating another. That is deliberate and it has a real
+        cost--a credential remains on disk after a command called "logout"--so it is stated in the
+        output rather than left for the user to discover. `purge_cached_token` is the full wipe.
         """
-        
-        if not keep_browser_session:
+        # Read before clearing: once the credentials are gone, so is the codingamer ID the cache is
+        # keyed by, and so is any way to name the token the user may want to revoke.
+        existing = get_credentials_with_override(profile_name=profile_name)
+        codingamer_id = codingamer_id_from_remember_me(existing.remember_me_cookie)
+        token = existing.api_token
+
+        if clear_cookies and not keep_browser_session:
             # Clear browser session state for this profile
             cg_browser_delete_session(profile_name=profile_name, delete_credentials=False)
             self.eprint("Browser session state cleared for this profile.")
 
-        # Clear credentials from persistent store
-        set_credentials(None, profile_name=profile_name)
-        self.eprint("Credentials cleared from persistent store.")
+        if clear_cookies and clear_token:
+            set_credentials(None, profile_name=profile_name)
+            self.eprint("Credentials cleared from persistent store.")
+        elif clear_cookies:
+            _ = clear_cookie_session(profile_name=profile_name)
+            self.eprint("Session cookies cleared; the API token was kept.")
+        elif clear_token:
+            _ = clear_api_token(profile_name=profile_name)
+            self.eprint("API token cleared; the session cookies were kept.")
+
+        if not clear_token:
+            return
+
+        cache = self.api_token_cache_helper()
+        if purge_cached_token:
+            removed: CgCachedApiToken | None = None
+            if codingamer_id is not None:
+                removed = cache.discard(codingamer_id)
+            if removed is None and token is not None:
+                # No usable ID--the cookies may already have been cleared by an earlier logout--so
+                # fall back to matching the token itself, wherever it is filed.
+                removed = cache.discard_token_value(token)
+            if removed is not None:
+                self.report_displaced_token(
+                        removed.api_token,
+                        reason="Removed the cached API token for this account, as requested.",
+                        client_name=removed.client_name,
+                    )
+            else:
+                self.eprint("No cached API token for this account to remove.")
+        elif token is not None:
+            # Retention is the whole point of the cache, but it means a live credential stays on
+            # this machine after a command called "logout". Say so plainly, and say how to undo it.
+            cached = cache.lookup(codingamer_id) if codingamer_id is not None else None
+            if cached is not None and cached.api_token == token:
+                self.eprint(
+                        "The API token is still cached on this machine, so logging back in to this "
+                        "account will reuse it instead of creating another. Use "
+                        "`cg logout --purge-api-token` to remove it from the cache too."
+                    )
+            else:
+                # The token was never cached (an older login, or one supplied by hand), so nothing
+                # will reuse it and a later login will create a new one. That makes this the last
+                # moment the user can be told which token to revoke.
+                self.report_displaced_token(
+                        token,
+                        reason="This profile's API token was discarded and is not cached on this "
+                               "machine, so nothing will reuse it.",
+                    )
 
     @cli_command("Log out of a given profile's session.")
     async def cmd_logout(self, cmd: CliCommand[Self]) -> OptCmdFunc:
         async def handler() -> None:
             profile_name: str | None = self.args.profile
             keep_browser_session: bool = self.args.keep_browser_session
-            
+            cookies_only: bool = self.args.cookies_only
+            api_token_only: bool = self.args.api_token_only
+            purge_api_token: bool = self.args.purge_api_token
+
             await self.logout_helper(
                     profile_name=profile_name,
                     keep_browser_session=keep_browser_session,
+                    clear_cookies=not api_token_only,
+                    clear_token=not cookies_only,
+                    purge_cached_token=purge_api_token,
                 )
 
             self.logger.debug(f"Logout completed successfully for profile {profile_name or 'default'!r}")
@@ -1003,6 +1597,141 @@ class CgCli(CliBase):
                      "If the browser session is logged in, it will remain logged in and will auto-login without user authentication "
                      "at the next profile login. By default, the browser session is deleted on logout, which will require "
                      "a full login flow in the browser.",
+            )
+        p.add_argument(
+                "--purge-api-token", default=False, action="store_true",
+                help="Also remove the API token from this machine's token cache, not just from the "
+                     "profile. By default logout keeps it cached, so logging back in to the same "
+                     "account reuses it instead of creating another token you would then have to "
+                     "revoke by hand. Use this to get the token off this machine entirely--for a "
+                     "shared or decommissioned machine, or after revoking it on the website. Note "
+                     "that other profiles signed in as the same codingamer share that cached token "
+                     "and will create a new one at their next login.",
+            )
+        group = p.add_mutually_exclusive_group()
+        group.add_argument(
+                "--cookies-only", default=False, action="store_true",
+                help="Discard only the session cookies, keeping the API token. The two are "
+                     "independent credentials and the token does not expire, so there is usually "
+                     "no reason to discard it along with a stale cookie session.",
+            )
+        group.add_argument(
+                "--api-token-only", default=False, action="store_true",
+                help="Discard only the API token, keeping the session cookies and the browser "
+                     "session. Use this after revoking a token on the website.",
+            )
+        return handler
+
+    @cli_command("Inspect and manage the API tokens cached on this machine. Tokens are cached per "
+                 "CodinGame account, not per profile, so profiles signed in as the same codingamer "
+                 "share one. CodinGame has no revocation API, so this client can only stop using a "
+                 "token -- revoking is always a manual step at "
+                 f"{CODINGAME_TOKENS_URL}.")
+    async def cmd_api_token(self, cmd: CliCommand[Self]) -> OptCmdFunc:
+        return None  # No handler for the parent command; subcommands handle themselves.
+
+    @cli_command("List the API tokens cached on this machine, and which profiles use them. Never "
+                 "prints a token -- only enough of its start to find the matching row on "
+                 "CodinGame's token settings page. With --json (top-level option), renders as JSON.")
+    async def cmd_api_token__list(self, cmd: CliCommand[Self]) -> OptCmdFunc:
+        async def handler() -> None:
+            use_json: bool = self.args.json
+            cache = self.api_token_cache_helper()
+            entries = cache.list_tokens()
+            # Which profiles actually carry each token. Read from the credentials store rather
+            # than recorded in the cache: profiles come and go, and a list that claimed a profile
+            # still used a token after `cg logout` would be worse than no list at all.
+            token_to_profiles: dict[str, list[str]] = {}
+            credentials_store = get_credentials_store()
+            for name in credentials_store.list_profile_names():
+                profile_credentials = credentials_store.get_credentials(name)
+                if profile_credentials is None or profile_credentials.api_token is None:
+                    continue
+                token_to_profiles.setdefault(profile_credentials.api_token, []).append(name)
+
+            if use_json:
+                output = [
+                    {
+                        "codingamerId": e.codingamer_id,
+                        "nickname": e.nickname,
+                        "clientName": e.client_name,
+                        # The token itself is deliberately absent, here as everywhere: `api-token
+                        # list` output is exactly the kind of thing that gets pasted into an issue.
+                        "tokenPrefix": e.display_prefix,
+                        "scopes": e.scopes,
+                        "expiresAt": e.expires_at,
+                        "cachedAt": e.created_at,
+                        "profiles": sorted(token_to_profiles.get(e.api_token, [])),
+                    }
+                    for e in entries
+                ]
+                print(json.dumps(output, indent=4, sort_keys=True))
+                return
+
+            if not entries:
+                print("No API tokens are cached on this machine.")
+                return
+            for i, e in enumerate(entries):
+                if i > 0:
+                    print()
+                print(f"Codingamer ID: {e.codingamer_id}")
+                print(f"  Nickname:    {e.nickname or '(unrecorded)'}")
+                print(f"  Agent name:  {e.client_name or '(unrecorded)'}")
+                print(f"  Token:       {e.display_prefix}")
+                print(f"  Scopes:      {' '.join(e.scopes) if e.scopes else '(unrecorded)'}")
+                print(f"  Expires:     {e.expires_at or '(unrecorded)'}")
+                print(f"  Cached:      {e.created_at or '(unrecorded)'}")
+                profiles = sorted(token_to_profiles.get(e.api_token, []))
+                print(f"  Used by:     {', '.join(profiles) if profiles else '(no profile -- logged out, kept for reuse)'}")
+
+        return handler
+
+    @cli_command("Remove a cached API token so no future login reuses it. This does NOT revoke the "
+                 "token: CodinGame offers no API for that, so the token keeps working until you "
+                 "revoke it by hand on the website, and the command prints what to look for. "
+                 "Profiles currently using the token keep it until they log out.")
+    async def cmd_api_token__discard(self, cmd: CliCommand[Self]) -> OptCmdFunc:
+        async def handler() -> None:
+            codingamer_id: int | None = self.args.codingamer_id
+            discard_all: bool = self.args.all
+            cache = self.api_token_cache_helper()
+
+            if discard_all:
+                removed = cache.discard_all()
+                if not removed:
+                    print("No API tokens were cached on this machine.")
+                    return
+                for entry in removed:
+                    self.report_displaced_token(
+                            entry.api_token,
+                            reason=f"Removed the cached API token for codingamer "
+                                   f"{entry.codingamer_id} ({entry.nickname or 'unknown nickname'}).",
+                            client_name=entry.client_name,
+                        )
+                return
+
+            if codingamer_id is None:
+                raise CliError("Give a codingamer ID to discard, or --all. "
+                               "`cg api-token list` shows what is cached.")
+            discarded = cache.discard(codingamer_id)
+            if discarded is None:
+                raise CliError(f"No API token is cached for codingamer {codingamer_id}.")
+            self.report_displaced_token(
+                    discarded.api_token,
+                    reason=f"Removed the cached API token for codingamer {codingamer_id} "
+                           f"({discarded.nickname or 'unknown nickname'}).",
+                    client_name=discarded.client_name,
+                )
+
+        p = cmd.get_parser()
+        p.add_argument(
+                "codingamer_id", type=int, nargs="?", default=None, metavar="CODINGAMER-ID",
+                help="The codingamer whose cached token to remove, as shown by `cg api-token list`.",
+            )
+        p.add_argument(
+                "--all", default=False, action="store_true",
+                help="Remove every cached API token. Each one keeps working until you revoke it on "
+                     "the website; the prefixes needed to find them are printed.",
             )
         return handler
 
@@ -1019,7 +1748,11 @@ class CgCli(CliBase):
             remember_me: str | None = None
             cg_session: str | None = None
             credentials_valid: bool | None = None
-            if credentials is not None:
+            # Only the cookie session is validated: `validate_credentials` probes a `/services/`
+            # endpoint, which an API token does not authenticate. Validating unconditionally would
+            # report a token-only profile as having *invalid* credentials rather than none of that
+            # kind.
+            if credentials is not None and credentials.has_cookie_session:
                 remember_me = credentials.remember_me_cookie
                 cg_session = credentials.cg_session_cookie
                 try:
@@ -1027,6 +1760,16 @@ class CgCli(CliBase):
                     credentials_valid = True
                 except CgAuthenticationError:
                     credentials_valid = False
+            has_api_token = credentials is not None and credentials.has_api_token
+            api_token_scopes = credentials.api_token_scopes if credentials is not None else None
+            api_token_expires_at = credentials.api_token_expires_at if credentials is not None else None
+            # Verified separately from the cookies and reported separately: the two credentials
+            # authenticate different API surfaces and fail on unrelated schedules, so one being
+            # good says nothing about the other. None means the check did not complete, which is
+            # not the same as the token being bad.
+            api_token_valid: bool | None = None
+            if has_api_token:
+                api_token_valid = await client.api_token_is_valid()
             if use_json:
                 output = {
                     "profile": profile,
@@ -1035,6 +1778,12 @@ class CgCli(CliBase):
                     "credentialsValid": credentials_valid,
                     "rememberMe": remember_me,
                     "cgSession": cg_session,
+                    # The token itself is deliberately absent: it is a long-lived bearer
+                    # credential, and `whoami` output gets pasted into issues and transcripts.
+                    "hasApiToken": has_api_token,
+                    "apiTokenValid": api_token_valid,
+                    "apiTokenScopes": api_token_scopes,
+                    "apiTokenExpiresAt": api_token_expires_at,
                 }
                 print(json.dumps(output, indent=4, sort_keys=True))
             else:
@@ -1045,6 +1794,13 @@ class CgCli(CliBase):
                     print(f"Credentials valid: {credentials_valid}")
                     print(f"rememberMe cookie: {remember_me}")
                     print(f"cgSession cookie: {cg_session}")
+                print(f"Has API token: {has_api_token}")
+                if has_api_token:
+                    validity = "(could not check)" if api_token_valid is None else str(api_token_valid)
+                    print(f"API token valid: {validity}")
+                    scopes = " ".join(api_token_scopes) if api_token_scopes else "(unrecorded)"
+                    print(f"API token scopes: {scopes}")
+                    print(f"API token expires: {api_token_expires_at or '(unrecorded)'}")
 
 
         return handler

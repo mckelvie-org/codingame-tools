@@ -4,8 +4,9 @@ Solve CodinGame puzzles and author CodinGame contributions from your own editor,
 tools, under version control — instead of in the browser IDE.
 
 Everything here is built on a typed async client for CodinGame's private web API, which the project
-documents as it goes. There is no public API and no published spec; every endpoint, field and
-behaviour described in these docs was reverse-engineered and then confirmed against the live
+documents as it goes. CodinGame does publish an official REST API, but it is aimed at bot
+programming and refuses the classic-puzzle endpoints this is built on; every private endpoint, field
+and behaviour described in these docs was reverse-engineered and then confirmed against the live
 service. Where something was measured rather than assumed, the docs say so.
 
 ## Which layer do you want?
@@ -20,8 +21,8 @@ Most people want the first one.
 
 ## Start here
 
-1. **[Authentication](concepts/authentication.md)** — `cg login` drives a real browser, because
-   CodinGame has no API tokens.
+1. **[Authentication](concepts/authentication.md)** — `cg login` drives a real browser to capture
+   session cookies; `cg login --device` gets an OAuth token for the official REST API.
 2. **[Profiles](concepts/profiles.md)** — how more than one identity, and more than one set of
    defaults, coexist.
 3. **[Working directories](concepts/working-directories.md)** — the `data/` + `.meta/` layout both

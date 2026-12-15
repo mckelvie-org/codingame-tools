@@ -2,8 +2,8 @@
 
 Four ideas explain most of how `cg` behaves. Worth ten minutes before the guides.
 
-- **[Authentication](authentication.md)** — CodinGame has no API tokens, so `cg login` drives a real
-  browser and captures the resulting session cookies.
+- **[Authentication](authentication.md)** — two API surfaces, two credentials: `cg login` drives a
+  real browser for the session cookies, `cg login --device` gets an OAuth bearer token.
 - **[Profiles](profiles.md)** — named identities with their own credentials and defaults, plus the
   `config.yaml` / `settings.json` split and how the two resolve.
 - **[Working directories](working-directories.md)** — the `data/` + `.meta/` layout both managers

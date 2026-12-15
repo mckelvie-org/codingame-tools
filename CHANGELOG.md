@@ -2,6 +2,192 @@
 
 ## {{UNRELEASED}}
 
+- **Fixed: `cg login` reported success without the user signing in, saving credentials the server
+  rejects.** It waited for the `rememberMe` and `cgSession` cookies to both be *present*, which
+  proves nothing about being logged in. `cgSession` is session state the site hands to anonymous
+  visitors within a few seconds of a page load, and `rememberMe` persists on disk -- so a profile
+  carrying a stale one from an earlier login satisfied both conditions the instant the window
+  opened. Login announced "Logged in successfully via browser", saved the stale cookie, and every
+  subsequent command failed with `Invalid client credentials`. The grace period had it backwards
+  too, waiting for `cgSession` *after* seeing `rememberMe` when `cgSession` is the one that arrives
+  first.
+
+  Success is now established by a live ownership-gated request (`Puzzle/findAllMinimalProgress` for
+  the ID carried in the cookie) returning 200 -- the same check that distinguishes a logged-in
+  session from an anonymous one. A still-valid stored browser session satisfies it on the first
+  poll, so a repeat login is still non-interactive.
+
+  That verification is rate-limited, because a failed probe is a failed authentication attempt at a
+  real site. Probing once per cookie read would have fired up to 600 identical rejected logins from
+  one IP over a single five-minute sign-in wait -- 120/min, at CodinGame's documented per-IP ceiling
+  for unauthenticated requests, and a fair match for what abuse monitoring is built to catch. The
+  server is now only asked when the answer could have changed: the cookies differ from those last
+  probed, or a heartbeat has elapsed, backing off from 2s to 30s while nothing changes and resetting
+  the moment the cookies do. Cookies themselves are still read every 0.5s, which is local and free.
+  An unattended five-minute wait now costs 13 requests instead of 600, and signing in is still acted
+  on immediately.
+
+- **New: `cg login` now gets an API token as well as the session cookies.** The `/api/v1/`
+  endpoints need a bearer token, which the cookies cannot stand in for, and getting one used to be a
+  separate command you had to know about. When the profile has no valid token, plain `cg login` now
+  runs the OAuth device flow in the same per-profile browser as the cookie login: CodinGame's
+  approval page opens, you check the code matches and click Accept, and you choose the token's
+  lifetime there. `--device` does that alone, without redoing the cookie login.
+  `--no-api-token` opts out, and `cg login` skips the token step by itself when stdin is not a
+  terminal, since both ways of getting one need a person.
+
+  Approving a device authorization is the **only** way to create a token: CodinGame's token settings
+  page lists and revokes them but has no create action. For a token created on another machine,
+  `--paste-token` prompts for one without echoing it, and `--api-token TOKEN` takes one directly
+  (visible to other processes, and left in shell history -- prefer `--paste-token`).
+
+  A token is now **verified with CodinGame before being saved**, whether it was pasted or passed
+  with `--api-token`, so a token copied incompletely fails at the point it was entered rather than
+  much later. A stored token is verified too, so "this profile already has a token" can no longer
+  mean "has a token the server rejects". An unverifiable token -- the server throttling or failing
+  -- is kept rather than replaced: an outage is not evidence a token is bad, and discarding it would
+  send the user off to create another that fails the same way.
+
+- **Fixed: `cg login` discarded the profile's API token every time it ran.** Both cookie-login
+  paths -- browser and `--remember-me`/`--cg-session` -- built a fresh credential record from the
+  two cookies and wrote it over the profile, taking the API token, its scopes and its expiry with
+  it. Nothing failed visibly: the login reported success, and the next `/api/v1/` command simply had
+  no credential. On a run that obtained a token, the cookie write landed after it, so `cg login`
+  destroyed the token it had just asked the user to approve. Both paths now read-modify-write
+  through a new `store_cookie_session`, the mirror of `store_api_token`, so completing either login
+  leaves the other credential alone. Found by running `cg login` against a real account after the
+  token cache went in -- no test covered it, and the suite passed either way.
+
+- **New: API tokens are cached per CodinGame account and reused, instead of a new one being created
+  on every login.** A CodinGame token can be created but never recovered: the device flow hands it
+  over exactly once, there is no endpoint that lists or revokes tokens, and the settings page can
+  revoke but not create. So every token this client created and then forgot stayed live in the
+  user's account until they deleted it by hand -- and discarding the token on logout, as logout
+  ought to, meant the next login created another. Left alone, that accumulates dead tokens only the
+  user can clean up.
+
+  `cg` now keeps a token cache in the app's private directory, keyed by codingamer ID. Where a new
+  token would have been created, the cache is consulted first; `cg logout` removes the token from
+  the *profile* -- so nothing uses it and the profile can be pointed at another account -- while
+  leaving it cached, and a later login for the same account reuses it. Profiles signed in as the
+  same codingamer share one token, for the same reason. `cg logout --purge-api-token` is the full
+  wipe, and `cg api-token list` / `cg api-token discard` inspect and clear the cache. Retention does
+  mean a credential stays on disk after a command called "logout"; `cg logout` says so rather than
+  leaving it to be discovered.
+
+  Keyed by codingamer ID and not nickname, because the ID never changes and `PUT /api/v1/me/nickname`
+  means the nickname does. The ID is available only on the cookie side -- the `rememberMe` cookie
+  starts with it, and `/api/v1/` exposes no numeric identifier anywhere, `GET /me` reporting a
+  nickname and nothing else. That key is also what makes reuse safe without a server-side ownership
+  check: an entry is only ever written for the codingamer whose own browser session approved the
+  authorization, and only ever read back for a profile holding that same ID's cookies. A nickname
+  that no longer matches therefore means a rename, and the label is refreshed rather than acted on.
+
+  Each entry also records the agent name the token was created under -- `codingame-tools (cg)` by
+  default, or whatever `client_name` the device login asked for. That is the name CodinGame's
+  settings page labels the row with, so it is what a "revoke this by hand" message needs in order to
+  point at something the user can actually see; `cg api-token list` shows it as `Agent name`. It is
+  recorded at creation because it can never be recovered afterwards: neither the token response nor
+  any endpoint echoes `client_name` back. A token pasted in rather than created here has no name to
+  record and shows as `(unrecorded)`.
+
+  A token the server *rejects* is dropped from the cache; one it merely fails to confirm is kept and
+  used, on the same reasoning that keeps an unverifiable stored token -- a server that could not
+  check the token is in no state to issue a replacement either, and minting on a failed check is how
+  the pile grows. `cg login --new-api-token` forces a fresh token for rotating one you think is
+  compromised; `--force` deliberately still means "redo the cookie login" and does not create a
+  token.
+
+  Nothing prints a token. Where one has to be named -- because this client cannot revoke anything,
+  so a displaced token is the user's to revoke by hand -- a prefix like `cgp_qSX7CM...` is printed,
+  which matches the row on CodinGame's settings page and cannot be used as a credential.
+
+- **New: a token supplied by hand is cross-checked against the cookie session's account.**
+  `--api-token`, `--paste-token` and `CODINGAME_API_TOKEN` are the only routes where the token's
+  owner is genuinely unknown; a token obtained by the device flow or taken from the cache is tied to
+  an account by construction. For those routes `cg login` now compares the nickname `GET /api/v1/me`
+  reports against the cookie session's. A difference is reported, not refused -- a profile may
+  legitimately hold one account's cookies and another's token, and only the user can say which they
+  meant -- but a mismatched token is not cached, since the cache is keyed by the cookie session's ID.
+
+- **Tokens are created with every scope, and there is no flag to narrow that.** CodinGame validates
+  requested scope names and rejects unknown ones, but whether it *enforces* a narrowed scope is
+  unverified -- so a flag for it would advertise a safety boundary that may not exist. And since
+  tokens are now cached and reused per account, a narrow one would resurface later as a puzzling
+  `403 insufficient-scope` on an unrelated command. Library callers who want that trade-off can
+  still pass `scopes` to the device flow directly.
+
+- **The session cookies and the API token are now maintained entirely independently.** They
+  authenticate different API surfaces, are obtained by different flows, and fail on unrelated
+  schedules: a token stays good until it is revoked, while a cookie session goes stale on its own.
+  Each is now stored, verified and discarded on its own -- `store_api_token`, `clear_api_token` and
+  `clear_cookie_session` read-modify-write so acquiring or discarding one never disturbs the other.
+  `cg whoami` verifies and reports each separately (`API token valid:` alongside
+  `Credentials valid:`), and `cg logout` takes `--cookies-only` and `--api-token-only`; the browser
+  session belongs to the cookie side and is left alone when only the token is cleared.
+
+- **New: HTTP failures map to a taxonomy of exceptions instead of one class and a status code.**
+  CodinGame reports errors three different ways -- RFC 9457 `problem+json` on `/api/v1/`, and
+  `{"code", "message"}` or `{"id", "message"}` on `/services/` -- and the status code carries real
+  information on top of that (401 for a missing or invalid token, 403 for insufficient scope, 429
+  for throttling). Callers were left comparing status codes and guessing at body shapes; the
+  contribution service, for instance, tests `status_code == 524` by hand.
+
+  `CgClientHttpError` is still the base, and still catches everything, but it now records what the
+  failure *means*. `CgClientHttpError.from_status` raises the matching subclass --
+  `CgUnauthenticatedError`, `CgPermissionDeniedError`, `CgNotFoundError`, `CgRateLimitedError`,
+  `CgRequestRejectedError`, `CgServerError`, `CgTransportError` -- so a caller that cares about one
+  kind can name it instead of re-deriving it. `kind`, `is_transient` and `is_credential_problem`
+  answer the questions that actually come up, `retry_after` parses the `Retry-After` header in both
+  the forms RFC 9110 allows, and `hint`, `error_code` and `problem_slug` read across all three body
+  shapes so callers need not know which one arrived. Both surfaces classify through one table, in
+  `codingame_tools.client.common.api_error`.
+
+  Two distinctions the old single class could not express are worth calling out, because both were
+  active bugs. A 404 is not an authentication failure -- an endpoint that moved used to be
+  indistinguishable from a rejected credential, which is how a login check reports with confidence
+  that the user is not logged in. And a 401 is *not* transient: CodinGame's own `invalid-token`
+  hint says "Do not retry with this token."
+
+- **Fixed: building an error for an unknown HTTP status crashed inside the error path.** `HTTPStatus`
+  raises on any status it does not define, including Cloudflare's 52x range -- which CodinGame
+  really does emit, since `updateContribution` answers 524 from the origin. Constructing a
+  `CgClientHttpError` for one without an explicit message replaced the real failure with a
+  `ValueError` thrown out of the error handling. `/api/v1/` requests pass no message, so this was
+  reachable.
+
+- **Fixed: `cg login`'s verification treated every non-200 as "not logged in".** A rejected
+  credential, a throttled check, a server outage and a moved endpoint were one answer, so the
+  retry policy could not tell "no" from "could not tell", and every timeout reported the same
+  thing. The probe now returns one of four outcomes, classified by the same shared table the HTTP
+  client uses: authenticated, unauthenticated, rate-limited, or inconclusive. A `422` is only read
+  as "not signed in" when the body carries the ownership error id the probe endpoint actually
+  answers with (511) -- a `422` for any other reason establishes nothing. Being throttled jumps
+  straight to the longest heartbeat gap rather than climbing to it, an inconclusive probe is
+  retried promptly rather than backed off, and the timeout message now says which of the three
+  happened.
+
+- **New `cg login --device`: OAuth device-flow tokens for CodinGame's official REST API.** CodinGame
+  now publishes a documented REST API at `/api/v1/` with real token authentication, so the claim
+  that it has no API tokens -- which these docs opened with -- is no longer true.
+
+  `cg login --device` runs the device flow (RFC 8628) in the profile's own browser, so you are
+  normally already signed in: a window opens on the approval page, you check that the code matches
+  the one `cg` printed, and click Accept. The token is stored in the same per-profile private
+  credentials file as the cookies, and sent as `Authorization: Bearer` on `/api/v1/` requests.
+  `--no-browser` suits headless sessions, `--api-token` saves one obtained elsewhere, and
+  `CODINGAME_API_TOKEN` overrides the stored one.
+  The token is never printed -- not on login, not by `cg whoami`, not in logs.
+
+  **The token does not replace the session cookies**, and `cg login` is still what gets them. The
+  two authenticate different API surfaces: the cookies authenticate the `/services/` and `/servlet`
+  endpoints that everything in `cg` is built on, while the token authenticates `/api/v1/`, which
+  covers bot programming, optimization and code golf games and refuses arcade games (classic
+  puzzles, Clash of Code, Coding Escape) outright with `403 arcade-game`. Solving a classic puzzle
+  -- most of what `cg puzzle` does -- is reachable only through the cookies. A profile may hold
+  either credential or both; they are resolved on independent axes, so obtaining one never disturbs
+  the other, and `cg whoami` reports which are present.
+
 - **Fixed: `--config` selected a project's settings but not its working directories.** The project
   root -- where `puzzles/` and `contributions/` are created -- was derived from the current
   directory, so pointing at another project's config read that project's settings while creating

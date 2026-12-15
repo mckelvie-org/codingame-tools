@@ -42,19 +42,35 @@ async def test_service_request_body_must_be_json_array_error() -> None:
 # --- error messages carry the server's explanation ----------------------------------------------
 
 
-def test_an_unstructured_error_body_still_reaches_the_message() -> None:
-    """The body is the only thing distinguishing one 422 from another.
+def test_the_numeric_id_error_shape_is_parsed() -> None:
+    """The `/services/` endpoints report failure two ways, and both are modelled.
 
-       Regression: the body was surfaced *only* when it was a dict carrying a "code" key, which is
-       the shape `CgClientErrorResponse` parses. Any other shape left `api_error_response` as None
-       and produced a bare "422 Unprocessable Entity", with the explanation sitting unused in
-       `content`. A real `cg contribution push` failure reported exactly that and nothing else."""
+       Regression: the body was parsed *only* when the dict carried a "code" key. The numeric-id
+       shape -- `{"id": ..., "message": ...}`, which is what `LOGIN_PROBE_URL` and a failing
+       `cg contribution push` both answer with -- went unparsed, so nothing could tell that kind of
+       error apart from an arbitrary 422 body."""
     error = CgClientHttpError(
             response=None, status_code=422,
             content={"id": 42, "message": "Validation failed: stubGenerator line 4"})
 
-    assert error.api_error_response is None  # not the structured shape
+    assert error.api_error_response is not None
+    assert error.api_error_response.id == 42
+    assert error.api_error_response.code is None
+    assert error.error_code == "42"
     assert "stubGenerator line 4" in str(error)
+
+
+def test_a_dict_that_is_neither_error_shape_still_reaches_the_message() -> None:
+    """A dict carrying neither `code` nor `id` is not an error report, so it must not be parsed as
+       one -- but the body is still the only thing distinguishing one 422 from another, so it has
+       to reach the message rather than sit unused in `content`."""
+    error = CgClientHttpError(
+            response=None, status_code=422,
+            content={"reason": "statement too long", "field": "statement"})
+
+    assert error.api_error_response is None
+    assert error.problem is None
+    assert "statement too long" in str(error)
 
 
 @pytest.mark.parametrize("content,expected", [

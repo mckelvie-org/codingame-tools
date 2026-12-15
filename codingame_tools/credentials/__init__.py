@@ -5,13 +5,22 @@ support for browser-based login.
 
 from __future__ import annotations
 
+from .api_token import (
+    CODINGAME_TOKENS_URL,
+    CgApiTokenError,
+    async_cg_accept_api_token,
+    default_token_prompt,
+    read_api_token,
+)
 from .cg_credentials import (
+    API_TOKEN_ENV_VAR,
     CG_SESSION_TOKEN_ENV_VAR,
     CLIENT_APP_NAME,
     CREDENTIALS_FILENAME,
     DEFAULT_PROFILE_NAME,
     PROFILES_SUBDIR,
     REMEMBER_ME_TOKEN_ENV_VAR,
+    CgCachedTokenUse,
     CgCredentials,
     CgCredentialsProfileStore,
     CgCredentialsProfileStorer,
@@ -21,19 +30,44 @@ from .cg_credentials import (
     CgInMemoryCredentialsStorer,
     CgPrivateFileCredentialsProfileStorer,
     CgPrivateFileCredentialsStorer,
+    CgTokenDisposition,
+    clear_api_token,
+    clear_cookie_session,
+    codingamer_id_from_remember_me,
+    decide_cached_token_use,
+    decide_token_disposition,
     get_credentials,
     get_credentials_store,
     get_credentials_with_override,
     get_in_memory_credentials_store,
     is_valid_profile_name,
+    looks_like_api_token,
+    normalize_api_token,
     set_credentials,
+    store_api_token,
+    store_cookie_session,
+    usable_credentials,
     validate_profile_name,
+)
+from .token_cache import (
+    API_TOKEN_CACHE_FILENAME,
+    TOKEN_DISPLAY_BODY_CHARS,
+    CgApiTokenCache,
+    CgApiTokenCacheData,
+    CgApiTokenCacheStorer,
+    CgCachedApiToken,
+    CgInMemoryApiTokenCacheStorer,
+    CgPrivateFileApiTokenCacheStorer,
+    api_token_display_prefix,
+    get_api_token_cache,
+    get_in_memory_api_token_cache,
 )
 
 __all__ = [
     # Constants
     "REMEMBER_ME_TOKEN_ENV_VAR",
     "CG_SESSION_TOKEN_ENV_VAR",
+    "API_TOKEN_ENV_VAR",
     "CREDENTIALS_FILENAME",
     "CLIENT_APP_NAME",
     "DEFAULT_PROFILE_NAME",
@@ -41,6 +75,7 @@ __all__ = [
     # Profile name validation
     "is_valid_profile_name",
     "validate_profile_name",
+    "codingamer_id_from_remember_me",
     # Credentials data
     "CgCredentials",
     # Single-profile storers
@@ -54,10 +89,38 @@ __all__ = [
     # Caching stores built on top of the storers
     "CgCredentialsStore",
     "CgCredentialsProfileStore",
+    "CODINGAME_TOKENS_URL",
+    "CgApiTokenError",
+    "CgTokenDisposition",
+    "CgCachedTokenUse",
+    "async_cg_accept_api_token",
+    "default_token_prompt",
+    "read_api_token",
+    "clear_api_token",
+    "clear_cookie_session",
+    "decide_token_disposition",
+    "decide_cached_token_use",
     "get_credentials_store",
+    "looks_like_api_token",
+    "normalize_api_token",
+    "store_api_token",
+    "store_cookie_session",
     "get_in_memory_credentials_store",
     # Simplified module-level convenience functions
     "get_credentials",
     "set_credentials",
     "get_credentials_with_override",
+    "usable_credentials",
+    # Per-machine API token cache, keyed by codingamer ID
+    "API_TOKEN_CACHE_FILENAME",
+    "TOKEN_DISPLAY_BODY_CHARS",
+    "api_token_display_prefix",
+    "CgCachedApiToken",
+    "CgApiTokenCacheData",
+    "CgApiTokenCacheStorer",
+    "CgInMemoryApiTokenCacheStorer",
+    "CgPrivateFileApiTokenCacheStorer",
+    "CgApiTokenCache",
+    "get_api_token_cache",
+    "get_in_memory_api_token_cache",
 ]
