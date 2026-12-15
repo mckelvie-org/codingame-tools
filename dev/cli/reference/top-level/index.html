@@ -842,6 +842,39 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#cg-api-token" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        cg api-token
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cg-api-token-list" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        cg api-token list
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cg-api-token-discard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        cg api-token discard
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#cg-whoami" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3796,6 +3829,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../../api/client/codingame_tools.client.common.api_error/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    api_error
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../../api/client/codingame_tools.client.common.raw_client/" class="md-nav__link">
         
   
@@ -5897,6 +5958,39 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#cg-api-token" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        cg api-token
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cg-api-token-list" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        cg api-token list
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cg-api-token-discard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        cg api-token discard
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#cg-whoami" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6101,6 +6195,18 @@
 <td>Log out of a given profile's session.</td>
 </tr>
 <tr>
+<td><a href="#cg-api-token"><code>cg api-token</code></a></td>
+<td>Inspect and manage the API tokens cached on this machine.</td>
+</tr>
+<tr>
+<td><a href="#cg-api-token-list"><code>cg api-token list</code></a></td>
+<td>List the API tokens cached on this machine, and which profiles use them.</td>
+</tr>
+<tr>
+<td><a href="#cg-api-token-discard"><code>cg api-token discard</code></a></td>
+<td>Remove a cached API token so no future login reuses it.</td>
+</tr>
+<tr>
 <td><a href="#cg-whoami"><code>cg whoami</code></a></td>
 <td>Show the current logged-in user and other session info for the given profile.</td>
 </tr>
@@ -6181,6 +6287,7 @@
 <li><a href="#cg-content-hash"><strong><code>content-hash</code></strong></a> — Compute a content hash from stdin content.</li>
 <li><a href="#cg-login"><strong><code>login</code></strong></a> — Log in and save the credentials. By default, opens a browser window for the user to log in interactively.</li>
 <li><a href="#cg-logout"><strong><code>logout</code></strong></a> — Log out of a given profile's session.</li>
+<li><a href="#cg-api-token"><strong><code>api-token</code></strong></a> — Inspect and manage the API tokens cached on this machine. Tokens are cached per CodinGame account, not per profile, so profiles signed in as the same codingamer share one. CodinGame has no revocation API, so this client can only stop using a token -- revoking is always a manual step at https://www.codingame.com/settings/tokens.</li>
 <li><a href="#cg-whoami"><strong><code>whoami</code></strong></a> — Show the current logged-in user and other session info for the given profile.</li>
 <li><a href="#cg-status"><strong><code>status</code></strong></a> — Summarize the current session: login status, profile details, and points/rank stats for the logged-in codingamer. Always hits the network--there's no cached/local mode, unlike <code>cg contribution status</code>/<code>cg puzzle status</code> (that's the whole point of this command). "Gamer stats" are informational, not a breakdown of one another--see CgCodingamePointsRankingDto's docstring for why. With --json (top-level option), renders as JSON instead of text.</li>
 <li><a href="#cg-doc"><strong><code>doc</code></strong></a> — Open the documentation for this version of cg in a dedicated browser window. The published site keeps every release side by side, so this opens the directory matching the cg you are actually running rather than whatever is newest. Inside a source checkout it serves that tree's own docs instead--including uncommitted edits--and stops the server when the window closes. With --url, prints the address and exits, which is what to use over SSH or anywhere a window cannot open.</li>
@@ -6206,7 +6313,9 @@
 <h2 id="cg-login"><code>cg login</code><a class="headerlink" href="#cg-login" title="Permanent link">&para;</a></h2>
 <p>Log in and save the credentials. By default, opens a browser window for the user to log in interactively.</p>
 <div class="highlight"><pre><span></span><code>usage: cg login [-h] [--force] [--no-validate] [--manual] [--remember-me REMEMBER_ME]
-                [--cg-session CG_SESSION] [--clean] [--timeout SECONDS]
+                [--cg-session CG_SESSION] [--clean] [--timeout SECONDS] [--device]
+                [--api-token TOKEN] [--paste-token] [--new-api-token] [--no-api-token]
+                [--no-browser]
 </code></pre></div>
 <p><strong>Options</strong></p>
 <ul>
@@ -6217,14 +6326,49 @@
 <li><strong><code>-s, --cg-session CG_SESSION</code></strong> — cgSession cookie value, for manual (non-browser) login.</li>
 <li><strong><code>-c, --clean</code></strong> — If a browser is created, force a clean browser profile and a fresh login flow. By default, the existing browser session state is used if it exists, so that repeated logins for the same profile are generally automatic.</li>
 <li><strong><code>-t, --timeout SECONDS</code></strong> <em>(default: <code>300.0</code>)</em> — Maximum seconds to wait for browser login completion (default: 300).</li>
+<li><strong><code>-d, --device</code></strong> — Get an API bearer token for the official REST API (/api/v1/) only, leaving the session cookies alone. Opens the profile's browser on CodinGame's approval page, where you choose the token's lifetime; check that the code shown matches the one printed here, then click Accept. This is the only way to create a token -- CodinGame's token settings page lists and revokes them but cannot create one. Plain <code>cg login</code> does this too when the profile has no valid token, reusing the token already held for the account if there is one.</li>
+<li><strong><code>--api-token TOKEN</code></strong> — Save this API bearer token for the profile, for one created elsewhere. It is verified with CodinGame before being saved, and the session cookies are left alone. Note that a token passed on the command line is visible to other processes and lands in your shell history.</li>
+<li><strong><code>--paste-token</code></strong> — Prompt for an API token you already have, without echoing it. For a token created on another machine; it does not create one. Preferable to --api-token, which leaves the token in your shell history.</li>
+<li><strong><code>--new-api-token</code></strong> — Create a brand new API token even if this profile already has a working one, and even if one is cached for this account. Normally neither happens: a working token is kept, and otherwise the token already held for this account on this machine is reused. Use this to rotate a token you think is compromised. The displaced token keeps working until you revoke it at https://www.codingame.com/settings/tokens -- this client cannot revoke anything -- so its prefix is printed for you to find it by.</li>
+<li><strong><code>--no-api-token</code></strong> — Log in for session cookies only, and don't get an API token even if the profile has none. The /api/v1/ endpoints will be unavailable until one is obtained with --device, --paste-token or --api-token.</li>
+<li><strong><code>--no-browser</code></strong> — Don't open a browser for the API token approval--print the approval URL and code, and poll. For headless or remote sessions where you'll open the link yourself.</li>
 </ul>
 <h2 id="cg-logout"><code>cg logout</code><a class="headerlink" href="#cg-logout" title="Permanent link">&para;</a></h2>
 <p>Log out of a given profile's session.</p>
-<div class="highlight"><pre><span></span><code>usage: cg logout [-h] [--keep-browser-session]
+<div class="highlight"><pre><span></span><code>usage: cg logout [-h] [--keep-browser-session] [--purge-api-token] [--cookies-only |
+                 --api-token-only]
 </code></pre></div>
 <p><strong>Options</strong></p>
 <ul>
 <li><strong><code>-k, --keep-browser-session</code></strong> — Keep the existing browser session even when logging out of the profile. If the browser session is logged in, it will remain logged in and will auto-login without user authentication at the next profile login. By default, the browser session is deleted on logout, which will require a full login flow in the browser.</li>
+<li><strong><code>--purge-api-token</code></strong> — Also remove the API token from this machine's token cache, not just from the profile. By default logout keeps it cached, so logging back in to the same account reuses it instead of creating another token you would then have to revoke by hand. Use this to get the token off this machine entirely--for a shared or decommissioned machine, or after revoking it on the website. Note that other profiles signed in as the same codingamer share that cached token and will create a new one at their next login.</li>
+<li><strong><code>--cookies-only</code></strong> — Discard only the session cookies, keeping the API token. The two are independent credentials and the token does not expire, so there is usually no reason to discard it along with a stale cookie session.</li>
+<li><strong><code>--api-token-only</code></strong> — Discard only the API token, keeping the session cookies and the browser session. Use this after revoking a token on the website.</li>
+</ul>
+<h2 id="cg-api-token"><code>cg api-token</code><a class="headerlink" href="#cg-api-token" title="Permanent link">&para;</a></h2>
+<p>Inspect and manage the API tokens cached on this machine. Tokens are cached per CodinGame account, not per profile, so profiles signed in as the same codingamer share one. CodinGame has no revocation API, so this client can only stop using a token -- revoking is always a manual step at https://www.codingame.com/settings/tokens.</p>
+<div class="highlight"><pre><span></span><code>usage: cg api-token [-h] COMMAND ...
+</code></pre></div>
+<p><strong>Subcommands</strong></p>
+<ul>
+<li><a href="#cg-api-token-list"><strong><code>list</code></strong></a> — List the API tokens cached on this machine, and which profiles use them. Never prints a token -- only enough of its start to find the matching row on CodinGame's token settings page. With --json (top-level option), renders as JSON.</li>
+<li><a href="#cg-api-token-discard"><strong><code>discard</code></strong></a> — Remove a cached API token so no future login reuses it. This does NOT revoke the token: CodinGame offers no API for that, so the token keeps working until you revoke it by hand on the website, and the command prints what to look for. Profiles currently using the token keep it until they log out.</li>
+</ul>
+<h2 id="cg-api-token-list"><code>cg api-token list</code><a class="headerlink" href="#cg-api-token-list" title="Permanent link">&para;</a></h2>
+<p>List the API tokens cached on this machine, and which profiles use them. Never prints a token -- only enough of its start to find the matching row on CodinGame's token settings page. With --json (top-level option), renders as JSON.</p>
+<div class="highlight"><pre><span></span><code>usage: cg api-token list [-h]
+</code></pre></div>
+<h2 id="cg-api-token-discard"><code>cg api-token discard</code><a class="headerlink" href="#cg-api-token-discard" title="Permanent link">&para;</a></h2>
+<p>Remove a cached API token so no future login reuses it. This does NOT revoke the token: CodinGame offers no API for that, so the token keeps working until you revoke it by hand on the website, and the command prints what to look for. Profiles currently using the token keep it until they log out.</p>
+<div class="highlight"><pre><span></span><code>usage: cg api-token discard [-h] [--all] [CODINGAMER-ID]
+</code></pre></div>
+<p><strong>Arguments</strong></p>
+<ul>
+<li><strong><code>[CODINGAMER-ID]</code></strong> — The codingamer whose cached token to remove, as shown by <code>cg api-token list</code>.</li>
+</ul>
+<p><strong>Options</strong></p>
+<ul>
+<li><strong><code>--all</code></strong> — Remove every cached API token. Each one keeps working until you revoke it on the website; the prefixes needed to find them are printed.</li>
 </ul>
 <h2 id="cg-whoami"><code>cg whoami</code><a class="headerlink" href="#cg-whoami" title="Permanent link">&para;</a></h2>
 <p>Show the current logged-in user and other session info for the given profile.</p>

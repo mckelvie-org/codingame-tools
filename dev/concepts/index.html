@@ -3559,6 +3559,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../api/client/codingame_tools.client.common.api_error/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    api_error
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../api/client/codingame_tools.client.common.raw_client/" class="md-nav__link">
         
   
@@ -5630,8 +5658,8 @@
 <h1 id="concepts">Concepts<a class="headerlink" href="#concepts" title="Permanent link">&para;</a></h1>
 <p>Four ideas explain most of how <code>cg</code> behaves. Worth ten minutes before the guides.</p>
 <ul>
-<li><strong><a href="authentication/">Authentication</a></strong> — CodinGame has no API tokens, so <code>cg login</code> drives a real
-  browser and captures the resulting session cookies.</li>
+<li><strong><a href="authentication/">Authentication</a></strong> — two API surfaces, two credentials: <code>cg login</code> drives a
+  real browser for the session cookies, <code>cg login --device</code> gets an OAuth bearer token.</li>
 <li><strong><a href="profiles/">Profiles</a></strong> — named identities with their own credentials and defaults, plus the
   <code>config.yaml</code> / <code>settings.json</code> split and how the two resolve.</li>
 <li><strong><a href="working-directories/">Working directories</a></strong> — the <code>data/</code> + <code>.meta/</code> layout both managers

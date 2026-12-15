@@ -3640,6 +3640,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../api/client/codingame_tools.client.common.api_error/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    api_error
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../api/client/codingame_tools.client.common.raw_client/" class="md-nav__link">
         
   
@@ -5775,6 +5803,8 @@ almost certainly want one of the two workflow guides.</p>
 <div class="highlight"><pre><span></span><code>cg<span class="w"> </span>login
 cg<span class="w"> </span>whoami
 </code></pre></div>
+<p><code>cg login</code> gets both credentials: the session cookies that authenticate CodinGame's private
+endpoints, and — since nothing else can — a bearer token for its official REST API.</p>
 <p>See <a href="../concepts/authentication/">authentication</a> if the browser flow isn't an option, and
 <a href="../concepts/profiles/">profiles</a> if you want more than one identity or somewhere safe to
 experiment.</p>
@@ -5818,6 +5848,10 @@ experiment.</p>
 <tr>
 <td><a href="reference/raw-api/"><code>cg raw-api</code></a></td>
 <td>Send a raw JSON request to any endpoint.</td>
+</tr>
+<tr>
+<td><a href="reference/top-level/"><code>cg api-token</code></a></td>
+<td>Inspect and clear the API tokens cached on this machine.</td>
 </tr>
 </tbody>
 </table>

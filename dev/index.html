@@ -3636,6 +3636,34 @@
   
   
     <li class="md-nav__item">
+      <a href="api/client/codingame_tools.client.common.api_error/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    api_error
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="api/client/codingame_tools.client.common.raw_client/" class="md-nav__link">
         
   
@@ -5760,8 +5788,9 @@
 <p>Solve CodinGame puzzles and author CodinGame contributions from your own editor, with your own
 tools, under version control — instead of in the browser IDE.</p>
 <p>Everything here is built on a typed async client for CodinGame's private web API, which the project
-documents as it goes. There is no public API and no published spec; every endpoint, field and
-behaviour described in these docs was reverse-engineered and then confirmed against the live
+documents as it goes. CodinGame does publish an official REST API, but it is aimed at bot
+programming and refuses the classic-puzzle endpoints this is built on; every private endpoint, field
+and behaviour described in these docs was reverse-engineered and then confirmed against the live
 service. Where something was measured rather than assumed, the docs say so.</p>
 <h2 id="which-layer-do-you-want">Which layer do you want?<a class="headerlink" href="#which-layer-do-you-want" title="Permanent link">&para;</a></h2>
 <p>Most people want the first one.</p>
@@ -5789,8 +5818,8 @@ service. Where something was measured rather than assumed, the docs say so.</p>
 </table>
 <h2 id="start-here">Start here<a class="headerlink" href="#start-here" title="Permanent link">&para;</a></h2>
 <ol>
-<li><strong><a href="concepts/authentication/">Authentication</a></strong> — <code>cg login</code> drives a real browser, because
-   CodinGame has no API tokens.</li>
+<li><strong><a href="concepts/authentication/">Authentication</a></strong> — <code>cg login</code> drives a real browser to capture
+   session cookies; <code>cg login --device</code> gets an OAuth token for the official REST API.</li>
 <li><strong><a href="concepts/profiles/">Profiles</a></strong> — how more than one identity, and more than one set of
    defaults, coexist.</li>
 <li><strong><a href="concepts/working-directories/">Working directories</a></strong> — the <code>data/</code> + <code>.meta/</code> layout both

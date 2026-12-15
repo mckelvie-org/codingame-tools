@@ -1852,6 +1852,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-other-api-surface" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The other API surface
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#schemas-and-unknown-fields" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3631,6 +3642,34 @@
     
   
     common
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/client/codingame_tools.client.common.api_error/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    api_error
   
 
     
@@ -5741,6 +5780,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-other-api-surface" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The other API surface
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#schemas-and-unknown-fields" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5844,10 +5894,33 @@ client.servlets.file_upload(...)          file upload
 that take too long at the origin, and for heavy contribution updates the operation often <em>succeeded</em>
 anyway. The helper layer handles this by polling until the version increments rather than
 propagating the error. If you call the plain service method yourself, you own that problem.</p>
+<h2 id="the-other-api-surface">The other API surface<a class="headerlink" href="#the-other-api-surface" title="Permanent link">&para;</a></h2>
+<p>Everything above is the private <code>/services/</code> RPC surface, authenticated with session cookies. There
+is a second one: CodinGame's official REST API at <code>/api/v1/</code>, authenticated with a bearer token from
+<code>cg login --device</code>. The two share no identifier and no credential, and they cover different ground
+— the official API is aimed at bot programming and answers <code>403 arcade-game</code> for the classic-puzzle
+endpoints the CLI is built on, which is why cookies remain the primary credential.</p>
+<p>Reach it with <a class="autorefs autorefs-internal" title="            api_request
+
+
+  
+      async
+  " href="../api/client/codingame_tools.client.common.raw_client/#codingame_tools.client.common.raw_client.CgRawClient.api_request"><code>api_request</code></a>,
+which takes a path below <code>/api/v1/</code>, attaches the token, and decodes the body:</p>
+<div class="highlight"><pre><span></span><code><span class="n">me</span> <span class="o">=</span> <span class="k">await</span> <span class="n">client</span><span class="o">.</span><span class="n">api_request</span><span class="p">(</span><span class="s2">&quot;GET&quot;</span><span class="p">,</span> <span class="s2">&quot;me&quot;</span><span class="p">)</span>
+<span class="n">puzzles</span> <span class="o">=</span> <span class="k">await</span> <span class="n">client</span><span class="o">.</span><span class="n">api_request</span><span class="p">(</span><span class="s2">&quot;GET&quot;</span><span class="p">,</span> <span class="s2">&quot;puzzles&quot;</span><span class="p">,</span> <span class="n">require_token</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+</code></pre></div>
+<p>Failures raise a subclass of
+<a class="autorefs autorefs-internal" title="            CgClientHttpError" href="../api/client/codingame_tools.client.common.raw_client/#codingame_tools.client.common.raw_client.CgClientHttpError"><code>CgClientHttpError</code></a> chosen by what
+went wrong rather than by status code alone — <code>CgUnauthenticatedError</code>, <code>CgPermissionDeniedError</code>,
+<code>CgNotFoundError</code>, <code>CgRateLimitedError</code>, <code>CgRequestRejectedError</code>, <code>CgServerError</code>,
+<code>CgTransportError</code>. Each carries <code>kind</code>, <code>is_transient</code>, <code>is_credential_problem</code>, and the RFC 9457
+problem body the API returns, whose <code>hint</code> member usually says what to do about it. See
+<a href="../concepts/authentication/">authentication</a> for the token itself.</p>
 <h2 id="schemas-and-unknown-fields">Schemas and unknown fields<a class="headerlink" href="#schemas-and-unknown-fields" title="Permanent link">&para;</a></h2>
 <p>Every response is parsed into a dataclass. Fields the client doesn't know about are captured in
-<code>extra_data</code> rather than being dropped or raising — the API is undocumented and changes without
-notice, so tolerating additions is the only workable stance.</p>
+<code>extra_data</code> rather than being dropped or raising — the private surface is undocumented and changes
+without notice, so tolerating additions is the only workable stance.</p>
 <p>The reverse isn't tolerated: a field the client believes is required, which the server then omits,
 is a hard error naming the field. That's intentional. It surfaces protocol drift as a clear message
 instead of a <code>None</code> propagating somewhere strange, and those reports are how most of the schema has
