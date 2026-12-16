@@ -1,9 +1,10 @@
-"""Guards against ever committing a VCR cassette that contains cookie data.
+"""Guards against ever committing a VCR cassette that contains credential data.
 
 conftest.py's before_record_response hook and filter_headers config already strip cookies
 at recording time, but this test independently re-checks every committed cassette file so a
 future vcrpy version, a config regression, or a manually-edited/hand-added cassette can't
-silently reintroduce cookie values (e.g. AWSALB/AWSALBCORS, rememberMe, cgSession) into the repo.
+silently reintroduce cookie values (e.g. AWSALB/AWSALBCORS, rememberMe, cgSession) or the
+`/api/v1/` bearer token into the repo.
 """
 
 from __future__ import annotations
@@ -24,6 +25,12 @@ _FORBIDDEN_PATTERNS = [
     re.compile(r"(?i)\brememberMe\b"),
     re.compile(r"(?i)\bcgSession\b"),
     re.compile(r"(?i)\bAWSALB(CORS)?\b"),
+    # The bearer token for /api/v1/. conftest's `filter_headers` already drops `authorization` at
+    # recording time; this is the same belt-and-suspenders re-check the cookies get, and it matches
+    # the `cgp_` prefix directly in case a token ever lands somewhere other than that header -- a
+    # request body, or a response echoing what it was sent.
+    re.compile(r"(?im)^\s*authorization\s*:"),
+    re.compile(r"\bcgp_[A-Za-z0-9]{8,}"),
 ]
 
 
@@ -39,9 +46,9 @@ def test_cassette_has_no_cookie_data(cassette_path: Path) -> None:
     for pattern in _FORBIDDEN_PATTERNS:
         match = pattern.search(text)
         assert match is None, (
-            f"{cassette_path.name} appears to contain cookie data "
+            f"{cassette_path.name} appears to contain credential data "
             f"(matched {pattern.pattern!r} at position {match.start() if match else '?'}); "
-            "cassettes must never persist cookie values."
+            "cassettes must never persist cookie or API token values."
         )
 
 

@@ -174,7 +174,8 @@ doesn't match isn't cached, since the cache is keyed by the cookie session's ID.
 ### The two credentials are independent
 
 They authenticate different API surfaces, are obtained by different flows, and fail on unrelated
-schedules: a token stays good until you revoke it, while a cookie session goes stale on its own. So
+schedules: a token lasts for the lifetime you chose when you approved it — up to two years — or
+until you revoke it, while a cookie session goes stale on its own. So
 each is stored, verified and discarded on its own, and `cg whoami` reports both separately:
 
 ```bash

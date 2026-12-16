@@ -1154,9 +1154,9 @@ class CgCli(CliBase):
 
            Separate from `login_helper`, which gets the session cookies: the two authenticate
            different CodinGame API surfaces, are obtained by different flows, and fail on unrelated
-           schedules--a token does not expire until it is revoked, while a cookie session goes stale
-           on its own. Getting, checking or discarding one never touches the other. A profile
-           normally wants both.
+           schedules--a token lasts for the lifetime chosen on the approval page, up to two years,
+           or until it is revoked, while a cookie session goes stale on its own. Getting, checking
+           or discarding one never touches the other. A profile normally wants both.
 
            A stored token is verified against the server before being accepted, so "already has a
            token" cannot mean "has a token the server rejects"--which is the state that produced
@@ -1499,7 +1499,8 @@ class CgCli(CliBase):
                                 a later login cannot reuse it.
 
         The two credentials are discarded independently, because they fail independently: a cookie
-        session goes stale on its own, while a token stays good until revoked. Losing one is no
+        session goes stale on its own, while a token lasts for the lifetime chosen when it was
+        approved, up to two years. Losing one is no
         reason to throw the other away and make the user redo that login too. The browser session
         belongs to the cookie side, so it is left alone when only the token is being cleared.
 
@@ -1612,8 +1613,8 @@ class CgCli(CliBase):
         group.add_argument(
                 "--cookies-only", default=False, action="store_true",
                 help="Discard only the session cookies, keeping the API token. The two are "
-                     "independent credentials and the token does not expire, so there is usually "
-                     "no reason to discard it along with a stale cookie session.",
+                     "independent credentials and the token is long-lived (up to two years), so there "
+                     "is usually no reason to discard it along with a stale cookie session.",
             )
         group.add_argument(
                 "--api-token-only", default=False, action="store_true",

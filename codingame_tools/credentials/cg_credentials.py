@@ -856,7 +856,7 @@ def clear_cookie_session(
     """Discard a profile's session cookies, keeping its API token.
 
        The mirror of `clear_api_token`: a cookie session goes stale on its own schedule, and losing
-       it is no reason to throw away a token that does not expire."""
+       it is no reason to throw away a token good for as long as two years."""
     if store is None:
         store = get_credentials_store(app_name=app_name)
     if profile_name is None:

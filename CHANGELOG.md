@@ -119,7 +119,8 @@
 
 - **The session cookies and the API token are now maintained entirely independently.** They
   authenticate different API surfaces, are obtained by different flows, and fail on unrelated
-  schedules: a token stays good until it is revoked, while a cookie session goes stale on its own.
+  schedules: a token lasts for the lifetime the user chose on the approval page (up to two years)
+  or until it is revoked, while a cookie session goes stale on its own.
   Each is now stored, verified and discarded on its own -- `store_api_token`, `clear_api_token` and
   `clear_cookie_session` read-modify-write so acquiring or discarding one never disturbs the other.
   `cg whoami` verifies and reports each separately (`API token valid:` alongside

@@ -904,8 +904,8 @@ class CgRawClient:
 
            Entirely independent of `validate_credentials`, which probes a `/services/` endpoint and
            so only speaks for the cookie session. The two credentials authenticate different
-           surfaces and fail on unrelated schedules -- a token does not expire until it is revoked,
-           while a cookie session goes stale on its own -- so neither validates the other, and a
+           surfaces and fail on unrelated schedules -- a token lasts for the lifetime chosen on the
+           approval page, up to two years, while a cookie session goes stale on its own -- so neither validates the other, and a
            profile holding one of them must not be reported as having bad credentials of the other
            kind.
 
