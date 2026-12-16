@@ -6095,7 +6095,8 @@ account's cookies and another's token, and only you can say which you meant — 
 doesn't match isn't cached, since the cache is keyed by the cookie session's ID.</p>
 <h3 id="the-two-credentials-are-independent">The two credentials are independent<a class="headerlink" href="#the-two-credentials-are-independent" title="Permanent link">&para;</a></h3>
 <p>They authenticate different API surfaces, are obtained by different flows, and fail on unrelated
-schedules: a token stays good until you revoke it, while a cookie session goes stale on its own. So
+schedules: a token lasts for the lifetime you chose when you approved it — up to two years — or
+until you revoke it, while a cookie session goes stale on its own. So
 each is stored, verified and discarded on its own, and <code>cg whoami</code> reports both separately:</p>
 <div class="highlight"><pre><span></span><code>cg<span class="w"> </span><span class="nb">logout</span><span class="w"> </span>--cookies-only<span class="w">    </span><span class="c1"># keep the token</span>
 cg<span class="w"> </span><span class="nb">logout</span><span class="w"> </span>--api-token-only<span class="w">  </span><span class="c1"># keep the cookies and the browser session</span>

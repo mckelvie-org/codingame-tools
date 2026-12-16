@@ -13128,8 +13128,8 @@ to be side-effect-free (repeated calls return identical results, including <code
         <p>Verify the profile's <code>/api/v1/</code> bearer token against the server, and return what it says.</p>
 <p>Entirely independent of <code>validate_credentials</code>, which probes a <code>/services/</code> endpoint and
    so only speaks for the cookie session. The two credentials authenticate different
-   surfaces and fail on unrelated schedules -- a token does not expire until it is revoked,
-   while a cookie session goes stale on its own -- so neither validates the other, and a
+   surfaces and fail on unrelated schedules -- a token lasts for the lifetime chosen on the
+   approval page, up to two years, while a cookie session goes stale on its own -- so neither validates the other, and a
    profile holding one of them must not be reported as having bad credentials of the other
    kind.</p>
 <p><code>GET /api/v1/me</code> is the probe: it identifies the token's owner, is side-effect-free, and
@@ -13218,8 +13218,8 @@ to be side-effect-free (repeated calls return identical results, including <code
 
 <span class="sd">       Entirely independent of `validate_credentials`, which probes a `/services/` endpoint and</span>
 <span class="sd">       so only speaks for the cookie session. The two credentials authenticate different</span>
-<span class="sd">       surfaces and fail on unrelated schedules -- a token does not expire until it is revoked,</span>
-<span class="sd">       while a cookie session goes stale on its own -- so neither validates the other, and a</span>
+<span class="sd">       surfaces and fail on unrelated schedules -- a token lasts for the lifetime chosen on the</span>
+<span class="sd">       approval page, up to two years, while a cookie session goes stale on its own -- so neither validates the other, and a</span>
 <span class="sd">       profile holding one of them must not be reported as having bad credentials of the other</span>
 <span class="sd">       kind.</span>
 
